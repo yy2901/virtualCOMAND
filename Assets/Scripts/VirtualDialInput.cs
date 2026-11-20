@@ -10,17 +10,14 @@ namespace VirtualComand
 
         [Header("Scene references")]
         public Transform trackingOrigin;
-        public Transform headset;
         public Transform dial;
-        public Transform dialTop;
-        public Renderer touchIndicator;
+        public Renderer dialRenderer;
 
         [Header("Detection thresholds, meters / degrees")]
-        [Range(0.08f, 0.35f)] public float touchRadius = 0.20f;
-        [Range(0.04f, 0.25f)] public float touchHeight = 0.14f;
         [Range(0.01f, 0.10f)] public float pressTravel = 0.045f;
         [Range(0.01f, 0.15f)] public float tiltTravel = 0.065f;
         [Range(5f, 45f)] public float rotationStepDegrees = 18f;
+        [Range(0.06f, 0.14f)] public float gripDistance = 0.105f;
 
         public bool HandTracked { get; private set; }
         public bool Touching { get; private set; }
@@ -37,24 +34,14 @@ namespace VirtualComand
         float lastAngle;
         float accumulatedAngle;
         int lastContactStep;
-        bool positionSet;
-        Material indicatorMaterial;
+        Material dialMaterial;
 
         void Start()
         {
-            if (headset != null && dial != null && !positionSet)
-            {
-                // Place once in world space. The dial stays put when the user turns their head.
-                Vector3 forward = Vector3.ProjectOnPlane(headset.forward, Vector3.up).normalized;
-                if (forward.sqrMagnitude < 0.1f) forward = Vector3.forward;
-                Vector3 right = Vector3.Cross(Vector3.up, forward);
-                dial.position = headset.position + forward * 0.62f + right * 0.28f + Vector3.down * 0.27f;
-                dial.rotation = Quaternion.LookRotation(forward, Vector3.up);
-                positionSet = true;
-            }
-
-            if (touchIndicator != null)
-                indicatorMaterial = touchIndicator.material;
+            if (dialRenderer != null)
+                dialMaterial = dialRenderer.material;
+            if (dial != null)
+                dial.gameObject.SetActive(false);
         }
 
         void Update()
@@ -70,7 +57,7 @@ namespace VirtualComand
             {
                 HandTracked = false;
                 Release();
-                UpdateVisuals();
+                if (dial != null) dial.gameObject.SetActive(false);
                 return;
             }
 
@@ -78,23 +65,30 @@ namespace VirtualComand
             bool havePalm = hand.GetJoint(XRHandJointID.Palm).TryGetPose(out Pose palm);
             bool haveIndex = hand.GetJoint(XRHandJointID.IndexMetacarpal).TryGetPose(out Pose index);
             bool haveLittle = hand.GetJoint(XRHandJointID.LittleMetacarpal).TryGetPose(out Pose little);
-            HandTracked = havePalm && haveIndex && haveLittle;
+            bool haveIndexTip = hand.GetJoint(XRHandJointID.IndexTip).TryGetPose(out Pose indexTip);
+            bool haveMiddleTip = hand.GetJoint(XRHandJointID.MiddleTip).TryGetPose(out Pose middleTip);
+            HandTracked = havePalm && haveIndex && haveLittle && haveIndexTip && haveMiddleTip;
             if (!HandTracked)
             {
                 Release();
-                UpdateVisuals();
+                dial.gameObject.SetActive(false);
                 return;
             }
 
             Transform origin = trackingOrigin != null ? trackingOrigin : transform;
             PalmPosition = origin.TransformPoint(palm.position);
-            Vector3 knuckleAxis = origin.TransformDirection(index.position - little.position);
-            Vector3 heading = Vector3.ProjectOnPlane(knuckleAxis, dial.up).normalized;
-            Vector3 local = dial.InverseTransformPoint(PalmPosition);
-            bool inside = new Vector2(local.x, local.z).magnitude <= touchRadius &&
-                          Mathf.Abs(local.y) <= touchHeight;
+            dial.gameObject.SetActive(true);
+            Vector3 target = PalmPosition + Vector3.down * 0.075f;
+            float follow = 1f - Mathf.Exp(-18f * Time.deltaTime);
+            dial.position = Vector3.Lerp(dial.position, target, follow);
+            dial.rotation = Quaternion.identity;
 
-            if (!inside || heading.sqrMagnitude < 0.1f)
+            // A curled index and middle finger indicate that the imaginary knob is held.
+            bool gripping = Vector3.Distance(indexTip.position, palm.position) < gripDistance &&
+                            Vector3.Distance(middleTip.position, palm.position) < gripDistance * 1.1f;
+            Vector3 knuckleAxis = origin.TransformDirection(index.position - little.position);
+            Vector3 heading = Vector3.ProjectOnPlane(knuckleAxis, Vector3.up).normalized;
+            if (!gripping || heading.sqrMagnitude < 0.1f)
             {
                 Release();
                 UpdateVisuals();
@@ -111,8 +105,7 @@ namespace VirtualComand
                 lastContactStep = 0;
             }
 
-            Vector3 displacement = dial.InverseTransformDirection(PalmPosition - contactPosition);
-            // Downward motion is a press; a small release margin avoids flicker.
+            Vector3 displacement = PalmPosition - contactPosition;
             float depth = -displacement.y;
             Pressing = Pressing ? depth >= pressTravel * 0.65f : depth >= pressTravel;
 
@@ -126,14 +119,13 @@ namespace VirtualComand
             else if (planar.magnitude < tiltTravel * 0.65f)
                 Tilt = TiltDirection.None;
 
-            float angle = Vector3.SignedAngle(contactHeading, heading, dial.up);
+            float angle = Vector3.SignedAngle(contactHeading, heading, Vector3.up);
             accumulatedAngle += Mathf.DeltaAngle(lastAngle, angle);
             lastAngle = angle;
             RotationDegrees = accumulatedAngle;
             int steps = Mathf.RoundToInt(accumulatedAngle / rotationStepDegrees);
             RotationSteps += steps - lastContactStep;
             lastContactStep = steps;
-
             UpdateVisuals();
         }
 
@@ -147,12 +139,10 @@ namespace VirtualComand
 
         void UpdateVisuals()
         {
-            if (indicatorMaterial != null)
-                indicatorMaterial.color = Pressing ? new Color(1f, 0.45f, 0.18f)
+            if (dialMaterial != null)
+                dialMaterial.color = Pressing ? new Color(1f, 0.45f, 0.18f)
                     : Touching ? new Color(0.25f, 0.95f, 0.76f)
-                    : new Color(0.35f, 0.48f, 0.7f);
-            if (dialTop != null)
-                dialTop.localRotation = Quaternion.Euler(0f, RotationDegrees, 0f);
+                    : new Color(0.24f, 0.35f, 0.48f);
         }
     }
 }

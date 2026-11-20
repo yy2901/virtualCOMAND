@@ -19,7 +19,7 @@ namespace VirtualComand
                 "TILT              " + dial.Tilt.ToString().ToUpperInvariant() + "\n" +
                 "ROTATION          " + dial.RotationDegrees.ToString("+0;-0;0") + "°\n" +
                 "ROTARY STEPS      " + dial.RotationSteps.ToString("+0;-0;0") + "\n\n" +
-                "Right hand  /  move into dial to touch\n" +
+                "Right hand  /  curl fingers to touch\n" +
                 "Twist hand · shift sideways · push down";
         }
 

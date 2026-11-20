@@ -47,34 +47,31 @@ public static class VirtualComandSetup
         lightObject.transform.rotation = Quaternion.Euler(45f, -35f, 0f);
         RenderSettings.ambientLight = new Color(0.45f, 0.53f, 0.66f);
 
-        var dialRoot = new GameObject("Virtual Dial");
-        dialRoot.transform.position = new Vector3(0.28f, 1.35f, 0.62f);
-        var baseObject = Primitive("Dial Base", PrimitiveType.Cylinder, dialRoot.transform,
-            Vector3.zero, new Vector3(0.30f, 0.025f, 0.30f), new Color(0.11f, 0.16f, 0.24f));
-        var top = new GameObject("Rotating Top");
-        top.transform.SetParent(dialRoot.transform, false);
-        Primitive("Grip", PrimitiveType.Cylinder, top.transform,
-            new Vector3(0f, 0.025f, 0f), new Vector3(0.23f, 0.035f, 0.23f), new Color(0.24f, 0.35f, 0.48f));
-        Primitive("Direction Marker", PrimitiveType.Cube, top.transform,
-            new Vector3(0f, 0.048f, 0.075f), new Vector3(0.025f, 0.004f, 0.06f), new Color(0.25f, 0.95f, 0.76f));
-        var ring = Primitive("Touch Indicator", PrimitiveType.Cylinder, dialRoot.transform,
-            new Vector3(0f, -0.01f, 0f), new Vector3(0.36f, 0.008f, 0.36f), new Color(0.35f, 0.48f, 0.7f));
-        ring.transform.SetAsFirstSibling();
+        var dialRoot = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        dialRoot.name = "Virtual Dial";
+        dialRoot.transform.localScale = new Vector3(0.085f, 0.025f, 0.085f);
+        Object.DestroyImmediate(dialRoot.GetComponent<Collider>());
+        var dialMaterial = new Material(Shader.Find("Unlit/Color"));
+        dialMaterial.color = new Color(0.24f, 0.35f, 0.48f);
+        var dialRenderer = dialRoot.GetComponent<Renderer>();
+        dialRenderer.sharedMaterial = dialMaterial;
 
         var inputObject = new GameObject("Dial Input Engine");
         var input = inputObject.AddComponent<VirtualDialInput>();
         input.trackingOrigin = rig.transform;
-        input.headset = cameraObject.transform;
         input.dial = dialRoot.transform;
-        input.dialTop = top.transform;
-        input.touchIndicator = ring.GetComponent<Renderer>();
+        input.dialRenderer = dialRenderer;
+
+        var handVisual = new GameObject("Tracked Hand Joints").AddComponent<HandJointsVisual>();
+        handVisual.trackingOrigin = rig.transform;
 
         var canvasObject = new GameObject("World Space Debug UI", typeof(Canvas), typeof(CanvasScaler));
         var canvas = canvasObject.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.worldCamera = camera;
-        canvasObject.transform.position = new Vector3(-0.48f, 1.58f, 1.05f);
-        canvasObject.transform.rotation = Quaternion.Euler(0f, 0f, 0f);
+        canvasObject.transform.SetParent(cameraObject.transform, false);
+        canvasObject.transform.localPosition = new Vector3(0f, 0f, 1.25f);
+        canvasObject.transform.localRotation = Quaternion.identity;
         canvasObject.transform.localScale = Vector3.one * 0.001f;
         var canvasRect = canvasObject.GetComponent<RectTransform>();
         canvasRect.sizeDelta = new Vector2(690f, 440f);
@@ -161,6 +158,12 @@ public static class VirtualComandSetup
             if (hands != null) hands.enabled = true;
             EditorUtility.SetDirty(openxr);
         }
+    }
+
+    public static void RebuildSceneAndBuildAndroid()
+    {
+        Create();
+        BuildAndroid();
     }
 
     public static void BuildAndroid()
