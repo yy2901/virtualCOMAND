@@ -12,7 +12,7 @@ Unity 6000.6.10f1 / Quest 3 / OpenXR / XR Hands. This first milestone contains o
 ```sh
 '/Applications/Unity/Hub/Editor/6000.6.10f1/Unity.app/Contents/MacOS/Unity' \
   -batchmode -nographics -quit -projectPath "$PWD" -buildTarget Android \
-  -executeMethod VirtualComandSetup.BuildAndroid -logFile /private/tmp/virtual-comand-build.log
+  -executeMethod QuestBuild.Build -logFile /private/tmp/virtual-comand-build.log
 ```
 
 Install a built APK with Unity's bundled ADB:
@@ -26,8 +26,8 @@ The app appears under **Unknown Sources** in the Quest library. Put controllers 
 
 ## Prototype interaction
 
-Use the **right hand**. A hand palm inside the visible dial's radius counts as **touching**. Once touching, twist the hand around the dial's vertical axis for rotation, shift the hand horizontally for a four-way tilt, and push down about 4.5 cm for a press. The panel shows tracking, touch, press, tilt, rotation angle, and cumulative rotary steps. The ring changes color on touch and press.
+The saved scene `Assets/Scenes/DialInputLab.unity` is the source of truth. On Quest, the right-hand dial follows the palm; curl the index and middle fingers to touch it. While holding, twist for rotation, move sideways for tilt, and push down for press. The centered panel reports tracking and gesture state. Both hands show tracked joints and connecting bones.
 
-Thresholds are editable on the **Dial Input Engine** component in the scene. The dial is placed once relative to headset position at startup, then stays in the world. This is an initial gesture heuristic for on-device tuning, not a validated recognition model. Reopen the app to reposition the dial.
+Runtime code lives in `Assets/Scripts/`: `VirtualDialInput.cs` recognizes gestures, `HandJointsVisual.cs` draws the hand joints, and `DialDebugPanel.cs` updates the panel. `Assets/Editor/QuestBuild.cs` builds the checked-in scene. `Assets/Editor/QuestOpenXRLoaderBuildFix.cs` excludes Unity's test-only Mock Runtime loader from Quest APKs.
 
-The input code is in `Assets/Scripts/VirtualDialInput.cs`; the panel is in `Assets/Scripts/DialDebugPanel.cs`; the scene and XR setup generator is `Assets/Editor/VirtualComandSetup.cs` (menu **Virtual COMAND > Create Dial Input Lab**).
+Gesture thresholds are editable on the **Dial Input Engine** component in the scene.
