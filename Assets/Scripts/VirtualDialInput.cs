@@ -21,6 +21,7 @@ namespace VirtualComand
         public bool HandTracked { get; private set; }
         public bool OpenPalm { get; private set; }
         public int ExtendedFingers { get; private set; }
+        public bool ThumbExtended { get; private set; }
         public bool DialPlaced { get; private set; }
         public float PlacementProgress { get; private set; }
         public bool Touching { get; private set; }
@@ -70,6 +71,7 @@ namespace VirtualComand
                 HandTracked = false;
                 OpenPalm = false;
                 ExtendedFingers = 0;
+                ThumbExtended = false;
                 placementArmed = true;
                 stableSince = -1f;
                 PlacementProgress = 0f;
@@ -88,6 +90,7 @@ namespace VirtualComand
                 HandTracked = false;
                 OpenPalm = false;
                 ExtendedFingers = 0;
+                ThumbExtended = false;
                 stableSince = -1f;
                 PlacementProgress = 0f;
                 Release();
@@ -199,11 +202,10 @@ namespace VirtualComand
             Debug.Log("Virtual dial placed at " + dial.position);
         }
 
-        static int CountExtended(XRHand hand, Vector3 palm)
+        int CountExtended(XRHand hand, Vector3 palm)
         {
-            int count = 0;
-            if (Extended(hand, palm, XRHandJointID.ThumbMetacarpal,
-                XRHandJointID.ThumbProximal, XRHandJointID.ThumbDistal, XRHandJointID.ThumbTip)) count++;
+            ThumbExtended = ThumbIsOpen(hand, palm);
+            int count = ThumbExtended ? 1 : 0;
             if (Extended(hand, palm, XRHandJointID.IndexProximal,
                 XRHandJointID.IndexIntermediate, XRHandJointID.IndexDistal, XRHandJointID.IndexTip)) count++;
             if (Extended(hand, palm, XRHandJointID.MiddleProximal,
@@ -215,8 +217,21 @@ namespace VirtualComand
             return count;
         }
 
+        static bool ThumbIsOpen(XRHand hand, Vector3 palm)
+        {
+            if (!PoseOf(hand, XRHandJointID.ThumbTip, out Pose tip) ||
+                !PoseOf(hand, XRHandJointID.IndexMetacarpal, out Pose index) ||
+                !PoseOf(hand, XRHandJointID.LittleMetacarpal, out Pose little)) return false;
+            float palmWidth = Vector3.Distance(index.position, little.position);
+            return Extended(hand, palm, XRHandJointID.ThumbMetacarpal,
+                       XRHandJointID.ThumbProximal, XRHandJointID.ThumbDistal,
+                       XRHandJointID.ThumbTip, 0.68f, -1f) &&
+                   Vector3.Distance(tip.position, palm) > palmWidth * 0.65f;
+        }
+
         static bool Extended(XRHand hand, Vector3 palm, XRHandJointID aId,
-            XRHandJointID bId, XRHandJointID cId, XRHandJointID tipId)
+            XRHandJointID bId, XRHandJointID cId, XRHandJointID tipId,
+            float minStraightness = 0.76f, float minOutward = 0f)
         {
             if (!PoseOf(hand, aId, out Pose a) || !PoseOf(hand, bId, out Pose b) ||
                 !PoseOf(hand, cId, out Pose c) || !PoseOf(hand, tipId, out Pose tip)) return false;
@@ -225,8 +240,8 @@ namespace VirtualComand
                            Vector3.Distance(c.position, tip.position);
             if (length < 0.01f) return false;
             Vector3 reach = tip.position - a.position;
-            return reach.magnitude / length > 0.82f &&
-                   Vector3.Dot(reach.normalized, (a.position - palm).normalized) > 0.15f;
+            return reach.magnitude / length > minStraightness &&
+                   Vector3.Dot(reach.normalized, (a.position - palm).normalized) > minOutward;
         }
 
         static bool PoseOf(XRHand hand, XRHandJointID id, out Pose pose) =>
