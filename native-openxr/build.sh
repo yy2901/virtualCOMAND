@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+native_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_dir="$(cd "$native_dir/.." && pwd)"
+sdk_dir="${META_OPENXR_SDK_DIR:-$native_dir/.sdk}"
+sdk_sha="bbed2f20e38a5df7113630771c83cb8279e4fc26"
+sdk_url="https://github.com/meta-quest/Meta-OpenXR-SDK.git"
+overlay_dir="$native_dir/overlay"
+
+if [[ ! -d "$sdk_dir/.git" ]]; then
+  mkdir -p "$sdk_dir"
+  git -C "$sdk_dir" init -q
+  git -C "$sdk_dir" remote add origin "$sdk_url"
+  git -C "$sdk_dir" fetch --depth 1 origin "$sdk_sha"
+  git -C "$sdk_dir" checkout --detach -q FETCH_HEAD
+fi
+
+if [[ "$(git -C "$sdk_dir" rev-parse HEAD)" != "$sdk_sha" ]]; then
+  echo "Meta SDK checkout has the wrong revision: $sdk_dir" >&2
+  exit 1
+fi
+
+while IFS= read -r -d '' source_file; do
+  relative_path="${source_file#"$overlay_dir/"}"
+  destination="$sdk_dir/$relative_path"
+  mkdir -p "$(dirname "$destination")"
+  cp "$source_file" "$destination"
+done < <(find "$overlay_dir" -type f -print0)
+
+unity_android="/Applications/Unity/Hub/Editor/6000.6.10f1/PlaybackEngines/AndroidPlayer"
+export ANDROID_HOME="${ANDROID_HOME:-$unity_android/SDK}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$unity_android/NDK}"
+export JAVA_HOME="${JAVA_HOME:-$unity_android/OpenJDK}"
+export ANDROID_BUILD_TOOLS_VERSION="${ANDROID_BUILD_TOOLS_VERSION:-36.0.0}"
+
+for required in "$ANDROID_HOME/platforms/android-34" "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION" "$ANDROID_NDK_HOME" "$JAVA_HOME"; do
+  if [[ ! -e "$required" ]]; then
+    echo "Missing Android build dependency: $required" >&2
+    exit 1
+  fi
+done
+
+gradle_project="$sdk_dir/Samples/XrSamples/XrPassthrough/Projects/Android"
+(
+  cd "$gradle_project"
+  ./gradlew assembleDebug --no-daemon
+)
+
+output="$repo_dir/Builds/VirtualCOMAND-Native-debug.apk"
+mkdir -p "$repo_dir/Builds"
+cp "$gradle_project/build/outputs/apk/debug/XrPassthrough-debug.apk" "$output"
+echo "Built $output"
