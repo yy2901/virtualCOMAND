@@ -21,7 +21,8 @@ Vector3f ProjectOnPlane(const Vector3f& value, const Vector3f& normal) {
 }
 
 bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
-                 Vector3f& normal, Vector3f& forward, float& errorMm) {
+                 Vector3f& normal, Vector3f& forward, float& errorMm,
+                 float& radius) {
     constexpr XrHandJointEXT ids[5] = {
         XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT,
         XR_HAND_JOINT_MIDDLE_TIP_EXT, XR_HAND_JOINT_RING_TIP_EXT,
@@ -81,6 +82,11 @@ bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
     for (const Vector3f& tip : tips)
         maxError = std::max(maxError, std::fabs((tip - center).Dot(normal)));
     errorMm = maxError * 1000.0f;
+    float span = 0.0f;
+    for (int i = 0; i < 5; ++i)
+        for (int j = i + 1; j < 5; ++j)
+            span = std::max(span, (tips[i] - tips[j]).Length());
+    radius = std::clamp(span / 3.0f, 0.035f, 0.075f);
     return maxError < 0.015f &&
         (tips[0] - tips[4]).Length() > 0.10f &&
         (tips[1] - tips[4]).Length() > 0.055f;
@@ -111,7 +117,8 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
         XR_HAND_JOINT_MIDDLE_TIP_EXT, XR_HAND_JOINT_RING_TIP_EXT, XR_HAND_JOINT_LITTLE_TIP_EXT};
     for (XrHandJointEXT tip : tips) tipCount += Valid(hand, tip);
     Vector3f center, normal, forward;
-    flatHand = FitTipPlane(hand, center, normal, forward, planeErrorMm);
+    float candidateRadius = radius;
+    flatHand = FitTipPlane(hand, center, normal, forward, planeErrorMm, candidateRadius);
 
     if (flatHand) {
         Release();
@@ -123,11 +130,21 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
             stableCenter = center;
             stableNormal = normal;
             stableForward = forward;
+            stableRadius = candidateRadius;
         }
         holdProgress = std::min(1.0f, float(time - stableSince) / 1000000000.0f);
         if (!armed) return;
         if (time - stableSince >= 1000000000) {
-            pose = OVR::Posef(OVR::Quatf::LookRotation(forward, normal), center + normal * 0.035f);
+            // Keep the plane fitted exclusively from the five tips, then place
+            // its center over the palm rather than above the fingers.
+            Vector3f dialCenter = center;
+            if (Valid(hand, XR_HAND_JOINT_PALM_EXT)) {
+                const Vector3f palm = Point(hand, XR_HAND_JOINT_PALM_EXT);
+                dialCenter = palm - normal * (palm - center).Dot(normal);
+            }
+            pose = OVR::Posef(OVR::Quatf::LookRotation(forward, normal),
+                dialCenter + normal * 0.006f);
+            radius = stableRadius;
             placed = true;
             armed = false;
         }

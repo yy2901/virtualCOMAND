@@ -35,8 +35,11 @@ bool NativeHandMesh::Load(XrHandTrackerEXT tracker, PFN_xrGetHandMeshFB getHandM
 
     bindPositions.reserve(mesh.vertexCountOutput);
     positions.resize(mesh.vertexCountOutput);
+    this->normals.resize(mesh.vertexCountOutput);
     for (const XrVector3f& vertex : vertices)
         bindPositions.emplace_back(vertex.x, vertex.y, vertex.z);
+    for (const XrVector3f& normal : normals)
+        bindNormals.emplace_back(normal.x, normal.y, normal.z);
     inverseBind.reserve(mesh.jointCountOutput);
     for (const XrPosef& pose : bindPoses)
         inverseBind.push_back(OVR::Matrix4f(OvrFromXr(pose)).Inverted());
@@ -69,12 +72,21 @@ void NativeHandMesh::Update(const XrHandJointLocationsEXT& joints) {
         const int ids[4] = {bones.x, bones.y, bones.z, bones.w};
         const float influence[4] = {weights.x, weights.y, weights.z, weights.w};
         OVR::Vector3f result(0);
+        OVR::Vector3f normalResult(0);
         float total = 0;
         for (int k = 0; k < 4; ++k) {
             if (influence[k] <= 0 || ids[k] < 0 || ids[k] >= XR_HAND_JOINT_COUNT_EXT) continue;
             result += skin[ids[k]].Transform(bindPositions[i]) * influence[k];
+            const auto& m = skin[ids[k]].M;
+            const OVR::Vector3f& n = bindNormals[i];
+            normalResult += OVR::Vector3f(
+                m[0][0] * n.x + m[0][1] * n.y + m[0][2] * n.z,
+                m[1][0] * n.x + m[1][1] * n.y + m[1][2] * n.z,
+                m[2][0] * n.x + m[2][1] * n.y + m[2][2] * n.z) * influence[k];
             total += influence[k];
         }
         positions[i] = total > 0 ? result * (1.0f / total) : bindPositions[i];
+        normals[i] = normalResult.LengthSq() > 1e-8f
+            ? normalResult.Normalized() : bindNormals[i];
     }
 }

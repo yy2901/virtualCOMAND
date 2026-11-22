@@ -1269,10 +1269,12 @@ int main() {
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
             handMesh.Update(handLocations);
-            app.appRenderer.scene.UpdateHandMesh(handMesh.positions, handMesh.visible);
+            app.appRenderer.scene.UpdateHandMesh(
+                handMesh.positions, handMesh.normals, handMesh.visible);
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
+            app.appRenderer.scene.DialRadius = dialInput.radius;
             if (dialInput.touching) {
                 const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
                 const float tiltRadians = 12.0f * 3.14159265f / 180.0f;

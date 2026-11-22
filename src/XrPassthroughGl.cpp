@@ -235,7 +235,8 @@ enum VertexAttributeLocation {
     VERTEX_ATTRIBUTE_LOCATION_POSITION,
     VERTEX_ATTRIBUTE_LOCATION_COLOR,
     VERTEX_ATTRIBUTE_LOCATION_UV,
-    VERTEX_ATTRIBUTE_LOCATION_TRANSFORM
+    VERTEX_ATTRIBUTE_LOCATION_TRANSFORM,
+    VERTEX_ATTRIBUTE_LOCATION_NORMAL
 };
 
 struct VertexAttribute {
@@ -247,7 +248,8 @@ static VertexAttribute ProgramVertexAttributes[] = {
     {VERTEX_ATTRIBUTE_LOCATION_POSITION, "vertexPosition"},
     {VERTEX_ATTRIBUTE_LOCATION_COLOR, "vertexColor"},
     {VERTEX_ATTRIBUTE_LOCATION_UV, "vertexUv"},
-    {VERTEX_ATTRIBUTE_LOCATION_TRANSFORM, "vertexTransform"}};
+    {VERTEX_ATTRIBUTE_LOCATION_TRANSFORM, "vertexTransform"},
+    {VERTEX_ATTRIBUTE_LOCATION_NORMAL, "vertexNormal"}};
 
 void Geometry::Clear() {
     VertexBuffer = 0;
@@ -342,36 +344,47 @@ void Geometry::CreateBox() {
 void Geometry::CreateCylinder() {
     struct Vertex {
         float position[3];
+        float normal[3];
         unsigned char color[4];
     };
-    constexpr int segments = 48;
+    constexpr int segments = 64;
+    constexpr int bevelSteps = 10;
     constexpr float tau = 6.28318530718f;
     std::vector<Vertex> vertices;
     std::vector<uint16_t> indices;
-    vertices.reserve(2 + segments * 4);
-    indices.reserve(segments * 12);
-    auto add = [&](float x, float y, float z, unsigned char r, unsigned char g,
-                   unsigned char b) {
-        vertices.push_back({{x, y, z}, {r, g, b, 230}});
-    };
-    add(0, 1, 0, 62, 210, 230);
-    add(0, -1, 0, 28, 83, 100);
-    for (int i = 0; i < segments; ++i) {
-        const float angle = tau * i / segments;
-        const float x = std::cos(angle), z = std::sin(angle);
-        add(x, 1, z, 62, 210, 230);      // top cap
-        add(x, -1, z, 28, 83, 100);      // bottom cap
-        add(x, 1, z, 38, 130, 150);     // side top
-        add(x, -1, z, 20, 65, 82);      // side bottom
+    vertices.reserve(2 + segments * (bevelSteps + 1));
+    indices.reserve(segments * (bevelSteps * 6 + 6));
+    const unsigned char silver[4] = {175, 185, 195, 255};
+    vertices.push_back({{0, 1, 0}, {0, 1, 0}, {silver[0], silver[1], silver[2], silver[3]}});
+    vertices.push_back({{0, -1, 0}, {0, -1, 0}, {silver[0], silver[1], silver[2], silver[3]}});
+    // A half-circle profile makes the whole outer edge a smooth rounded bevel.
+    for (int step = 0; step <= bevelSteps; ++step) {
+        const float theta = 3.14159265359f * step / bevelSteps;
+        const float edgeRadius = 0.86f + 0.14f * std::sin(theta);
+        const float y = std::cos(theta);
+        for (int i = 0; i < segments; ++i) {
+            const float angle = tau * i / segments;
+            const float x = std::cos(angle), z = std::sin(angle);
+            vertices.push_back({{edgeRadius * x, y, edgeRadius * z},
+                {std::sin(theta) * x / 0.14f, std::cos(theta),
+                 std::sin(theta) * z / 0.14f},
+                {silver[0], silver[1], silver[2], silver[3]}});
+        }
     }
     for (int i = 0; i < segments; ++i) {
-        const uint16_t a = static_cast<uint16_t>(2 + 4 * i);
-        const uint16_t b = static_cast<uint16_t>(2 + 4 * ((i + 1) % segments));
-        indices.insert(indices.end(), {0, a, b, 1, static_cast<uint16_t>(b + 1),
-            static_cast<uint16_t>(a + 1), static_cast<uint16_t>(a + 2),
-            static_cast<uint16_t>(a + 3), static_cast<uint16_t>(b + 2),
-            static_cast<uint16_t>(b + 2), static_cast<uint16_t>(a + 3),
-            static_cast<uint16_t>(b + 3)});
+        const uint16_t a = static_cast<uint16_t>(2 + i);
+        const uint16_t b = static_cast<uint16_t>(2 + (i + 1) % segments);
+        const uint16_t bottomA = static_cast<uint16_t>(2 + bevelSteps * segments + i);
+        const uint16_t bottomB = static_cast<uint16_t>(2 + bevelSteps * segments + (i + 1) % segments);
+        indices.insert(indices.end(), {0, a, b, 1, bottomB, bottomA});
+        for (int step = 0; step < bevelSteps; ++step) {
+            const uint16_t upperA = static_cast<uint16_t>(2 + step * segments + i);
+            const uint16_t upperB = static_cast<uint16_t>(2 + step * segments + (i + 1) % segments);
+            const uint16_t lowerA = static_cast<uint16_t>(upperA + segments);
+            const uint16_t lowerB = static_cast<uint16_t>(upperB + segments);
+            indices.insert(indices.end(), {upperA, lowerA, upperB,
+                upperB, lowerA, lowerB});
+        }
     }
     VertexCount = static_cast<int>(vertices.size());
     IndexCount = static_cast<int>(indices.size());
@@ -379,6 +392,8 @@ void Geometry::CreateCylinder() {
         sizeof(Vertex), (void*)offsetof(Vertex, position)};
     VertexAttribs[1] = {VERTEX_ATTRIBUTE_LOCATION_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
         sizeof(Vertex), (void*)offsetof(Vertex, color)};
+    VertexAttribs[2] = {VERTEX_ATTRIBUTE_LOCATION_NORMAL, 3, GL_FLOAT, GL_FALSE,
+        sizeof(Vertex), (void*)offsetof(Vertex, normal)};
     GL(glGenBuffers(1, &VertexBuffer));
     GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
     GL(glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STATIC_DRAW));
@@ -391,6 +406,7 @@ void Geometry::CreateCylinder() {
 
 struct HandVertex {
     float position[3];
+    float normal[3];
     unsigned char color[4];
 };
 
@@ -401,6 +417,8 @@ void Geometry::CreateHandMesh(const std::vector<uint16_t>& indices, size_t verte
         sizeof(HandVertex), (void*)offsetof(HandVertex, position)};
     VertexAttribs[1] = {VERTEX_ATTRIBUTE_LOCATION_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
         sizeof(HandVertex), (void*)offsetof(HandVertex, color)};
+    VertexAttribs[2] = {VERTEX_ATTRIBUTE_LOCATION_NORMAL, 3, GL_FLOAT, GL_FALSE,
+        sizeof(HandVertex), (void*)offsetof(HandVertex, normal)};
     GL(glGenBuffers(1, &VertexBuffer));
     GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
     GL(glBufferData(GL_ARRAY_BUFFER, vertexCount * sizeof(HandVertex), nullptr, GL_DYNAMIC_DRAW));
@@ -412,11 +430,14 @@ void Geometry::CreateHandMesh(const std::vector<uint16_t>& indices, size_t verte
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 }
 
-void Geometry::UpdateHandMesh(const std::vector<OVR::Vector3f>& positions) {
-    if (positions.size() != static_cast<size_t>(VertexCount)) return;
+void Geometry::UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
+                              const std::vector<OVR::Vector3f>& normals) {
+    if (positions.size() != static_cast<size_t>(VertexCount) ||
+        normals.size() != positions.size()) return;
     std::vector<HandVertex> vertices(positions.size());
     for (size_t i = 0; i < positions.size(); ++i) {
-        vertices[i] = {{positions[i].x, positions[i].y, positions[i].z}, {86, 210, 240, 155}};
+        vertices[i] = {{positions[i].x, positions[i].y, positions[i].z},
+            {normals[i].x, normals[i].y, normals[i].z}, {255, 255, 255, 255}};
     }
     GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
     GL(glBufferSubData(GL_ARRAY_BUFFER, 0, vertices.size() * sizeof(HandVertex), vertices.data()));
@@ -709,6 +730,73 @@ static const char FRAGMENT_SHADER[] =
     "   outColor = fragmentColor;\n"
     "}\n";
 
+static const char HAND_OUTLINE_VERTEX_SHADER[] =
+    "#define NUM_VIEWS 2\n"
+    "#define VIEW_ID gl_ViewID_OVR\n"
+    "#extension GL_OVR_multiview2 : require\n"
+    "layout(num_views=NUM_VIEWS) in;\n"
+    "in vec3 vertexPosition;\n"
+    "in vec3 vertexNormal;\n"
+    "uniform mat4 ModelMatrix;\n"
+    "uniform SceneMatrices { mat4 ViewMatrix[NUM_VIEWS]; mat4 ProjectionMatrix[NUM_VIEWS]; } sm;\n"
+    "out vec3 viewPosition;\n"
+    "out vec3 viewNormal;\n"
+    "void main() {\n"
+    "  vec4 eye = sm.ViewMatrix[VIEW_ID] * ModelMatrix * vec4(vertexPosition, 1.0);\n"
+    "  viewPosition = eye.xyz;\n"
+    "  viewNormal = mat3(sm.ViewMatrix[VIEW_ID] * ModelMatrix) * vertexNormal;\n"
+    "  gl_Position = sm.ProjectionMatrix[VIEW_ID] * eye;\n"
+    "}\n";
+
+static const char HAND_OUTLINE_FRAGMENT_SHADER[] =
+    "precision highp float;\n"
+    "in vec3 viewPosition;\n"
+    "in vec3 viewNormal;\n"
+    "out vec4 outColor;\n"
+    "void main() {\n"
+    "  float rim = 1.0 - abs(dot(normalize(viewNormal), normalize(-viewPosition)));\n"
+    "  float alpha = smoothstep(0.35, 0.82, rim) * 0.94;\n"
+    "  if (alpha < 0.02) discard;\n"
+    "  outColor = vec4(1.0, 1.0, 1.0, alpha);\n"
+    "}\n";
+
+static const char DIAL_VERTEX_SHADER[] =
+    "#define NUM_VIEWS 2\n"
+    "#define VIEW_ID gl_ViewID_OVR\n"
+    "#extension GL_OVR_multiview2 : require\n"
+    "layout(num_views=NUM_VIEWS) in;\n"
+    "in vec3 vertexPosition;\n"
+    "in vec3 vertexNormal;\n"
+    "uniform mat4 ModelMatrix;\n"
+    "uniform SceneMatrices { mat4 ViewMatrix[NUM_VIEWS]; mat4 ProjectionMatrix[NUM_VIEWS]; } sm;\n"
+    "out vec3 eyePosition;\n"
+    "out vec3 eyeNormal;\n"
+    "void main() {\n"
+    "  mat4 viewModel = sm.ViewMatrix[VIEW_ID] * ModelMatrix;\n"
+    "  vec4 eye = viewModel * vec4(vertexPosition, 1.0);\n"
+    "  eyePosition = eye.xyz;\n"
+    "  eyeNormal = transpose(inverse(mat3(viewModel))) * vertexNormal;\n"
+    "  gl_Position = sm.ProjectionMatrix[VIEW_ID] * eye;\n"
+    "}\n";
+
+static const char DIAL_FRAGMENT_SHADER[] =
+    "precision highp float;\n"
+    "in vec3 eyePosition;\n"
+    "in vec3 eyeNormal;\n"
+    "out vec4 outColor;\n"
+    "void main() {\n"
+    "  vec3 N = normalize(eyeNormal);\n"
+    "  vec3 V = normalize(-eyePosition);\n"
+    "  vec3 R = reflect(-V, N);\n"
+    "  vec3 env = mix(vec3(0.15, 0.19, 0.22), vec3(0.52, 0.56, 0.60), clamp(R.y * 0.5 + 0.5, 0.0, 1.0));\n"
+    "  float ndv = clamp(dot(N, V), 0.0, 1.0);\n"
+    "  vec3 fresnel = vec3(0.68, 0.72, 0.76) + vec3(0.32, 0.28, 0.24) * pow(1.0 - ndv, 5.0);\n"
+    "  vec3 L = normalize(vec3(0.4, 0.8, 0.5));\n"
+    "  float key = pow(max(dot(reflect(-L, N), V), 0.0), 18.0) * 0.22;\n"
+    "  vec3 metal = env * fresnel * 0.88 + vec3(0.08, 0.09, 0.10) + key;\n"
+    "  outColor = vec4(metal, 0.96);\n"
+    "}\n";
+
 static const char DEBUG_VERTEX_SHADER[] =
     "#define NUM_VIEWS 2\n"
     "#define VIEW_ID gl_ViewID_OVR\n"
@@ -975,6 +1063,8 @@ void Scene::Clear() {
     AxesProgram.Clear();
     Axes.Clear();
     BoxProgram.Clear();
+    DialProgram.Clear();
+    HandOutlineProgram.Clear();
     Box.Clear();
     Cylinder.Clear();
     HandMesh.Clear();
@@ -987,6 +1077,7 @@ void Scene::Clear() {
     DebugDirty = true;
     DebugPose = OVR::Posef::Identity();
     dial.Clear();
+    DialRadius = 0.055f;
 }
 
 void Scene::SetDebugText(const char* text) {
@@ -1002,9 +1093,10 @@ void Scene::CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCo
     HandMesh.CreateVAO();
 }
 
-void Scene::UpdateHandMesh(const std::vector<OVR::Vector3f>& positions, bool visible) {
+void Scene::UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
+                           const std::vector<OVR::Vector3f>& normals, bool visible) {
     HandVisible = visible && HandMesh.VertexBuffer != 0;
-    if (HandVisible) HandMesh.UpdateHandMesh(positions);
+    if (HandVisible) HandMesh.UpdateHandMesh(positions, normals);
 }
 
 bool Scene::IsCreated() {
@@ -1070,6 +1162,12 @@ void Scene::Create() {
     if (!BoxProgram.Create(VERTEX_SHADER, FRAGMENT_SHADER)) {
         ALOGE("Failed to compile box program");
     }
+    if (!DialProgram.Create(DIAL_VERTEX_SHADER, DIAL_FRAGMENT_SHADER)) {
+        ALOGE("Failed to compile dial material program");
+    }
+    if (!HandOutlineProgram.Create(HAND_OUTLINE_VERTEX_SHADER, HAND_OUTLINE_FRAGMENT_SHADER)) {
+        ALOGE("Failed to compile hand outline program");
+    }
     Box.CreateBox();
     Cylinder.CreateCylinder();
 
@@ -1123,6 +1221,8 @@ void Scene::Destroy() {
     AxesProgram.Destroy();
     Axes.Destroy();
     BoxProgram.Destroy();
+    DialProgram.Destroy();
+    HandOutlineProgram.Destroy();
     Box.Destroy();
     Cylinder.Destroy();
     if (HandMesh.VertexBuffer != 0) HandMesh.Destroy();
@@ -1273,7 +1373,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
 
     {
         // Controllers
-        auto& prg = scene.BoxProgram;
+        auto& prg = scene.DialProgram;
         auto& geo = scene.Cylinder;
         GL(glUseProgram(prg.Program));
         GL(glBindVertexArray(geo.VertexArrayObject));
@@ -1293,7 +1393,8 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
         if (scene.dial.Active) {
-            Matrix4f model = Matrix4f(scene.dial.Pose) * Matrix4f::Scaling(0.065f, 0.012f, 0.065f);
+            Matrix4f model = Matrix4f(scene.dial.Pose) *
+                Matrix4f::Scaling(scene.DialRadius, 0.008f, scene.DialRadius);
             glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
@@ -1304,7 +1405,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
     {
         // Runtime hand mesh skinned to the same joints used for dial input.
         if (scene.HandVisible) {
-            auto& prg = scene.BoxProgram;
+            auto& prg = scene.HandOutlineProgram;
             GL(glUseProgram(prg.Program));
             GL(glBindVertexArray(scene.HandMesh.VertexArrayObject));
             GL(glBindBufferBase(GL_UNIFORM_BUFFER,

@@ -39,7 +39,8 @@ struct Geometry {
     void CreateBox();
     void CreateCylinder();
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
-    void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions);
+    void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
+                        const std::vector<OVR::Vector3f>& normals);
     void Destroy();
     void CreateVAO();
     void DestroyVAO();
@@ -115,7 +116,8 @@ struct Scene {
     void SetClearColor(const float* c);
     void SetDebugText(const char* text);
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
-    void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions, bool visible);
+    void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
+                        const std::vector<OVR::Vector3f>& normals, bool visible);
     void CreateVAOs();
     void DestroyVAOs();
     bool CreatedScene;
@@ -126,6 +128,8 @@ struct Scene {
     Program AxesProgram;
     Geometry Axes;
     Program BoxProgram;
+    Program DialProgram;
+    Program HandOutlineProgram;
     Geometry Box;
     Geometry Cylinder;
     Geometry HandMesh;
@@ -140,6 +144,7 @@ struct Scene {
     float ClearColor[4];
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
     TrackedController dial;
+    float DialRadius;
 };
 
 struct AppRenderer {

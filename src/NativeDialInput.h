@@ -19,6 +19,7 @@ struct NativeDialInput {
     int tilt = 0; // -1/+1 horizontal, -2/+2 forward/back
     float rotationDegrees = 0.0f;
     OVR::Posef pose = OVR::Posef::Identity();
+    float radius = 0.055f;
 
     void Update(const XrHandJointLocationsEXT& hand, XrTime time);
 
@@ -28,6 +29,7 @@ private:
     OVR::Vector3f stableCenter;
     OVR::Vector3f stableNormal;
     OVR::Vector3f stableForward;
+    float stableRadius = 0.055f;
     OVR::Vector3f contactPalm;
     OVR::Vector3f contactHeading;
     float lastAngle = 0.0f;

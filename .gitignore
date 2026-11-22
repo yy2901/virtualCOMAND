@@ -1,4 +1,4 @@
 .DS_Store
 [Bb]uilds/
 .idea/
-native-openxr/.sdk/
+/.sdk/

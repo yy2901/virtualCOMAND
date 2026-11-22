@@ -12,6 +12,7 @@ struct NativeHandMesh {
     bool loaded = false;
     bool visible = false;
     std::vector<OVR::Vector3f> positions;
+    std::vector<OVR::Vector3f> normals;
     std::vector<uint16_t> indices;
 
     bool Load(XrHandTrackerEXT tracker, PFN_xrGetHandMeshFB getHandMesh);
@@ -19,6 +20,7 @@ struct NativeHandMesh {
 
 private:
     std::vector<OVR::Vector3f> bindPositions;
+    std::vector<OVR::Vector3f> bindNormals;
     std::vector<XrVector4sFB> blendIndices;
     std::vector<XrVector4f> blendWeights;
     std::vector<OVR::Matrix4f> inverseBind;

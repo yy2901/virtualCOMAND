@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-native_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_dir="$(cd "$native_dir/.." && pwd)"
-sdk_dir="${META_OPENXR_SDK_DIR:-$native_dir/.sdk}"
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sdk_dir="${META_OPENXR_SDK_DIR:-$repo_dir/.sdk}"
 sdk_sha="bbed2f20e38a5df7113630771c83cb8279e4fc26"
 sdk_url="https://github.com/meta-quest/Meta-OpenXR-SDK.git"
-overlay_dir="$native_dir/overlay"
 
 if [[ ! -d "$sdk_dir/.git" ]]; then
   mkdir -p "$sdk_dir"
@@ -21,12 +19,13 @@ if [[ "$(git -C "$sdk_dir" rev-parse HEAD)" != "$sdk_sha" ]]; then
   exit 1
 fi
 
-while IFS= read -r -d '' source_file; do
-  relative_path="${source_file#"$overlay_dir/"}"
-  destination="$sdk_dir/$relative_path"
-  mkdir -p "$(dirname "$destination")"
-  cp "$source_file" "$destination"
-done < <(find "$overlay_dir" -type f -print0)
+sample_dir="$sdk_dir/Samples/XrSamples/XrPassthrough"
+cp "$repo_dir/CMakeLists.txt" "$sample_dir/CMakeLists.txt"
+cp "$repo_dir"/src/* "$sample_dir/Src/"
+cp "$repo_dir/android/AndroidManifest.xml" "$repo_dir/android/build.gradle" \
+  "$sample_dir/Projects/Android/"
+cp "$repo_dir/android/java/com/oculus/NativeActivity.java" \
+  "$sample_dir/java/com/oculus/NativeActivity.java"
 
 unity_android="/Applications/Unity/Hub/Editor/6000.6.10f1/PlaybackEngines/AndroidPlayer"
 export ANDROID_HOME="${ANDROID_HOME:-$unity_android/SDK}"
