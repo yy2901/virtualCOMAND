@@ -35,6 +35,7 @@ struct Geometry {
     void CreateAxes();
     void CreateStage();
     void CreateBox();
+    void CreateCylinder();
     void Destroy();
     void CreateVAO();
     void DestroyVAO();
@@ -120,6 +121,7 @@ struct Scene {
     Geometry Axes;
     Program BoxProgram;
     Geometry Box;
+    Geometry Cylinder;
     Program CircleProgram;
     Program DebugProgram;
     Geometry DebugQuad;

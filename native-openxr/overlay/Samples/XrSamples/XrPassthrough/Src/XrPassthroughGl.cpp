@@ -339,6 +339,56 @@ void Geometry::CreateBox() {
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 }
 
+void Geometry::CreateCylinder() {
+    struct Vertex {
+        float position[3];
+        unsigned char color[4];
+    };
+    constexpr int segments = 48;
+    constexpr float tau = 6.28318530718f;
+    std::vector<Vertex> vertices;
+    std::vector<uint16_t> indices;
+    vertices.reserve(2 + segments * 4);
+    indices.reserve(segments * 12);
+    auto add = [&](float x, float y, float z, unsigned char r, unsigned char g,
+                   unsigned char b) {
+        vertices.push_back({{x, y, z}, {r, g, b, 230}});
+    };
+    add(0, 1, 0, 62, 210, 230);
+    add(0, -1, 0, 28, 83, 100);
+    for (int i = 0; i < segments; ++i) {
+        const float angle = tau * i / segments;
+        const float x = std::cos(angle), z = std::sin(angle);
+        add(x, 1, z, 62, 210, 230);      // top cap
+        add(x, -1, z, 28, 83, 100);      // bottom cap
+        add(x, 1, z, 38, 130, 150);     // side top
+        add(x, -1, z, 20, 65, 82);      // side bottom
+    }
+    for (int i = 0; i < segments; ++i) {
+        const uint16_t a = static_cast<uint16_t>(2 + 4 * i);
+        const uint16_t b = static_cast<uint16_t>(2 + 4 * ((i + 1) % segments));
+        indices.insert(indices.end(), {0, a, b, 1, static_cast<uint16_t>(b + 1),
+            static_cast<uint16_t>(a + 1), static_cast<uint16_t>(a + 2),
+            static_cast<uint16_t>(a + 3), static_cast<uint16_t>(b + 2),
+            static_cast<uint16_t>(b + 2), static_cast<uint16_t>(a + 3),
+            static_cast<uint16_t>(b + 3)});
+    }
+    VertexCount = static_cast<int>(vertices.size());
+    IndexCount = static_cast<int>(indices.size());
+    VertexAttribs[0] = {VERTEX_ATTRIBUTE_LOCATION_POSITION, 3, GL_FLOAT, GL_FALSE,
+        sizeof(Vertex), (void*)offsetof(Vertex, position)};
+    VertexAttribs[1] = {VERTEX_ATTRIBUTE_LOCATION_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
+        sizeof(Vertex), (void*)offsetof(Vertex, color)};
+    GL(glGenBuffers(1, &VertexBuffer));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
+    GL(glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STATIC_DRAW));
+    GL(glGenBuffers(1, &IndexBuffer));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBuffer));
+    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint16_t), indices.data(), GL_STATIC_DRAW));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
+}
+
 void Geometry::CreateAxes() {
     struct AxesVertices {
         float positions[6][3];
@@ -892,6 +942,7 @@ void Scene::Clear() {
     Axes.Clear();
     BoxProgram.Clear();
     Box.Clear();
+    Cylinder.Clear();
     CircleProgram.Clear();
     DebugProgram.Clear();
     DebugQuad.Clear();
@@ -923,6 +974,7 @@ void Scene::CreateVAOs() {
 
         // Box
         Box.CreateVAO();
+        Cylinder.CreateVAO();
         DebugQuad.CreateVAO();
 
         CreatedVAOs = true;
@@ -934,6 +986,7 @@ void Scene::DestroyVAOs() {
         Stage.DestroyVAO();
         Axes.DestroyVAO();
         Box.DestroyVAO();
+        Cylinder.DestroyVAO();
         DebugQuad.DestroyVAO();
 
         CreatedVAOs = false;
@@ -970,6 +1023,7 @@ void Scene::Create() {
         ALOGE("Failed to compile box program");
     }
     Box.CreateBox();
+    Cylinder.CreateCylinder();
 
     // Circle
     if (!CircleProgram.Create(CIRCLE_VERTEX_SHADER, CIRCLE_FRAGMENT_SHADER)) {
@@ -1022,6 +1076,7 @@ void Scene::Destroy() {
     Axes.Destroy();
     BoxProgram.Destroy();
     Box.Destroy();
+    Cylinder.Destroy();
     CircleProgram.Destroy();
     DebugProgram.Destroy();
     DebugQuad.Destroy();
@@ -1170,7 +1225,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
     {
         // Controllers
         auto& prg = scene.BoxProgram;
-        auto& geo = scene.Box;
+        auto& geo = scene.Cylinder;
         GL(glUseProgram(prg.Program));
         GL(glBindVertexArray(geo.VertexArrayObject));
         GL(glBindBufferBase(
@@ -1189,7 +1244,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
         if (scene.dial.Active) {
-            Matrix4f model = Matrix4f(scene.dial.Pose) * Matrix4f::Scaling(0.13f, 0.012f, 0.13f);
+            Matrix4f model = Matrix4f(scene.dial.Pose) * Matrix4f::Scaling(0.065f, 0.012f, 0.065f);
             glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));

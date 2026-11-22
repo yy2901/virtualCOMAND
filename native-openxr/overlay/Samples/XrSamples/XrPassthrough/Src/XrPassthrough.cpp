@@ -375,10 +375,7 @@ void App::Clear() {
 
 void App::HandleSessionStateChanges(XrSessionState state) {
     if (state == XR_SESSION_STATE_READY) {
-#if defined(XR_USE_PLATFORM_ANDROID)
-        assert(Resumed);
-#endif // defined(XR_USE_PLATFORM_ANDROID)
-        assert(SessionActive == false);
+        if (SessionActive) return;
 
         XrSessionBeginInfo sessionBeginInfo = {XR_TYPE_SESSION_BEGIN_INFO};
         sessionBeginInfo.primaryViewConfigurationType = ViewportConfig.viewConfigurationType;
@@ -453,12 +450,11 @@ void App::HandleSessionStateChanges(XrSessionState state) {
         }
 #endif // defined(XR_USE_PLATFORM_ANDROID)
     } else if (state == XR_SESSION_STATE_STOPPING) {
-#if defined(XR_USE_PLATFORM_ANDROID)
-        assert(Resumed == false);
-#endif // defined(XR_USE_PLATFORM_ANDROID)
-        assert(SessionActive);
-        OXR(xrEndSession(Session));
-        SessionActive = false;
+        // The runtime may stop a session before Android delivers APP_CMD_PAUSE.
+        if (SessionActive) {
+            OXR(xrEndSession(Session));
+            SessionActive = false;
+        }
     }
 }
 
