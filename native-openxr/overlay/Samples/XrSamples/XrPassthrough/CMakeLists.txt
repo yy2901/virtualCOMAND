@@ -24,7 +24,6 @@ file(GLOB_RECURSE SRC_FILES
     Src/*.c
     Src/*.cpp
 )
-list(APPEND SRC_FILES Src/NativeDialInput.cpp)
 
 if(ANDROID)
     add_library(${PROJECT_NAME} MODULE ${SRC_FILES})

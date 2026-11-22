@@ -18,8 +18,8 @@ Install with:
 adb install -r Builds/VirtualCOMAND-Native-debug.apk
 ```
 
-Open **Virtual COMAND Native** from Unknown Sources. Put controllers down so Quest switches to hand tracking. Spread the five right-hand fingertips into a flat plane and hold them steady for one second to place or replace the dial. The placement plane and dial center are fitted from the five fingertip positions; palm and knuckle joints are used only for later contact input. Curl the index and middle fingers near the dial; move across it to tilt, press inward to depress it, and twist to rotate. The dial is a translucent cylinder.
+Open **Virtual COMAND Native** from Unknown Sources. Put controllers down so Quest switches to hand tracking. The tracked right hand is drawn as a translucent mesh supplied by `XR_FB_hand_tracking_mesh`; the mesh is skinned to the same OpenXR joint poses used for input. Spread the five right-hand fingertips into a flat plane and hold them steady for one second to place or replace the dial. The placement plane and dial center are fitted from the five fingertip positions; palm and knuckle joints are used only for later contact input. Curl the index and middle fingers near the dial; move across it to tilt, press inward to depress it, and twist to rotate. The dial is a translucent cylinder.
 
-An in-headset panel reports hand tracking, valid fingertip count, plane error, hold progress, placement, touch, press, tilt, and rotation steps. The Meta sample floor plane and tracking axes have been removed.
+An in-headset panel reports hand tracking, mesh visibility, valid fingertip count, plane error, hold progress, placement, touch, press, tilt, and rotation steps. If the runtime lacks the mesh extension, the dial input remains available and the panel reports `MESH UNAVAILABLE`. The Meta sample floor plane and tracking axes have been removed.
 
 The APK is built from the files in this repository. Passthrough, hand gestures, and visual positioning still require a headset test. If the app exits immediately, capture `adb logcat -s XrPassthrough:*` for the OpenXR error.

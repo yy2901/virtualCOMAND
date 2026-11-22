@@ -25,6 +25,8 @@
 #endif // defined(ANDROID)
 
 #include "OVR_Math.h"
+#include <vector>
+#include <cstdint>
 
 #ifndef NUM_EYES
 #define NUM_EYES 2
@@ -36,6 +38,8 @@ struct Geometry {
     void CreateStage();
     void CreateBox();
     void CreateCylinder();
+    void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
+    void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions);
     void Destroy();
     void CreateVAO();
     void DestroyVAO();
@@ -110,6 +114,8 @@ struct Scene {
     bool IsCreated();
     void SetClearColor(const float* c);
     void SetDebugText(const char* text);
+    void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
+    void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions, bool visible);
     void CreateVAOs();
     void DestroyVAOs();
     bool CreatedScene;
@@ -122,6 +128,8 @@ struct Scene {
     Program BoxProgram;
     Geometry Box;
     Geometry Cylinder;
+    Geometry HandMesh;
+    bool HandVisible;
     Program CircleProgram;
     Program DebugProgram;
     Geometry DebugQuad;

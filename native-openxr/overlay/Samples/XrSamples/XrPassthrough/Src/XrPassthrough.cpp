@@ -51,6 +51,7 @@ Authors   :
 #include "XrPassthroughInput.h"
 #include "XrPassthroughGl.h"
 #include "NativeDialInput.h"
+#include "NativeHandMesh.h"
 
 using namespace OVR;
 
@@ -687,6 +688,9 @@ int main() {
         XR_EXT_HAND_TRACKING_EXTENSION_NAME};
     const uint32_t numRequiredExtensions =
         sizeof(requiredExtensionNames) / sizeof(requiredExtensionNames[0]);
+    std::vector<const char*> enabledExtensions(
+        requiredExtensionNames, requiredExtensionNames + numRequiredExtensions);
+    bool supportsHandMesh = false;
 
     // Check the list of required extensions against what is supported by the runtime.
     {
@@ -701,6 +705,8 @@ int main() {
             NULL, numOutputExtensions, &numOutputExtensions, extensionProperties.data()));
         for (uint32_t i = 0; i < numOutputExtensions; i++) {
             ALOGV("Extension #%d = '%s'.", i, extensionProperties[i].extensionName);
+            if (!strcmp(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) supportsHandMesh = true;
         }
 
         for (uint32_t i = 0; i < numRequiredExtensions; i++) {
@@ -718,6 +724,7 @@ int main() {
             }
         }
     }
+    if (supportsHandMesh) enabledExtensions.push_back(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME);
 
     // Create the OpenXR instance.
     XrApplicationInfo appInfo = {};
@@ -732,8 +739,8 @@ int main() {
     instanceCreateInfo.applicationInfo = appInfo;
     instanceCreateInfo.enabledApiLayerCount = 0;
     instanceCreateInfo.enabledApiLayerNames = NULL;
-    instanceCreateInfo.enabledExtensionCount = numRequiredExtensions;
-    instanceCreateInfo.enabledExtensionNames = requiredExtensionNames;
+    instanceCreateInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
+    instanceCreateInfo.enabledExtensionNames = enabledExtensions.data();
 
     XrResult initResult;
     OXR(initResult = xrCreateInstance(&instanceCreateInfo, &app.Instance));
@@ -857,6 +864,11 @@ int main() {
     INIT_PFN(xrCreateHandTrackerEXT);
     INIT_PFN(xrDestroyHandTrackerEXT);
     INIT_PFN(xrLocateHandJointsEXT);
+    PFN_xrGetHandMeshFB getHandMesh = nullptr;
+    if (supportsHandMesh) {
+        OXR(xrGetInstanceProcAddr(app.Instance, "xrGetHandMeshFB",
+            reinterpret_cast<PFN_xrVoidFunction*>(&getHandMesh)));
+    }
     // FB_passthrough sample end
 
     // Create the OpenXR Session.
@@ -889,6 +901,10 @@ int main() {
     handCreateInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
     OXR(xrCreateHandTrackerEXT(app.Session, &handCreateInfo, &rightHandTracker));
     NativeDialInput dialInput;
+    NativeHandMesh handMesh;
+    if (supportsHandMesh && !handMesh.Load(rightHandTracker, getHandMesh)) {
+        ALOGE("Failed to load runtime hand mesh; hand joint input remains available");
+    }
 
     // App only supports the primary stereo view config.
     const XrViewConfigurationType supportedViewConfigType =
@@ -1217,6 +1233,9 @@ int main() {
         if (!app.appRenderer.scene.IsCreated()) {
             // Create the scene.
             app.appRenderer.scene.Create();
+            if (handMesh.loaded) {
+                app.appRenderer.scene.CreateHandMesh(handMesh.indices, handMesh.positions.size());
+            }
         }
 
         if (stageBoundsDirty) {
@@ -1249,6 +1268,8 @@ int main() {
             locateInfo.time = frameState.predictedDisplayTime;
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
+            handMesh.Update(handLocations);
+            app.appRenderer.scene.UpdateHandMesh(handMesh.positions, handMesh.visible);
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
@@ -1282,8 +1303,9 @@ int main() {
             dialInput.tilt == 2 ? "FORWARD" : dialInput.tilt == -2 ? "BACK" : "NONE";
         char debugText[256];
         snprintf(debugText, sizeof(debugText),
-            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s\nTILT %s  STEPS %d",
+            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nMESH %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s\nTILT %s  STEPS %d",
             dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
+            handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
             dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
             int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
             dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",

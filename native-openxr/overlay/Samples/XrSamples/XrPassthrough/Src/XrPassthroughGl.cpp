@@ -389,6 +389,40 @@ void Geometry::CreateCylinder() {
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 }
 
+struct HandVertex {
+    float position[3];
+    unsigned char color[4];
+};
+
+void Geometry::CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount) {
+    VertexCount = static_cast<int>(vertexCount);
+    IndexCount = static_cast<int>(indices.size());
+    VertexAttribs[0] = {VERTEX_ATTRIBUTE_LOCATION_POSITION, 3, GL_FLOAT, GL_FALSE,
+        sizeof(HandVertex), (void*)offsetof(HandVertex, position)};
+    VertexAttribs[1] = {VERTEX_ATTRIBUTE_LOCATION_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
+        sizeof(HandVertex), (void*)offsetof(HandVertex, color)};
+    GL(glGenBuffers(1, &VertexBuffer));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
+    GL(glBufferData(GL_ARRAY_BUFFER, vertexCount * sizeof(HandVertex), nullptr, GL_DYNAMIC_DRAW));
+    GL(glGenBuffers(1, &IndexBuffer));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBuffer));
+    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint16_t),
+        indices.data(), GL_STATIC_DRAW));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
+}
+
+void Geometry::UpdateHandMesh(const std::vector<OVR::Vector3f>& positions) {
+    if (positions.size() != static_cast<size_t>(VertexCount)) return;
+    std::vector<HandVertex> vertices(positions.size());
+    for (size_t i = 0; i < positions.size(); ++i) {
+        vertices[i] = {{positions[i].x, positions[i].y, positions[i].z}, {86, 210, 240, 155}};
+    }
+    GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
+    GL(glBufferSubData(GL_ARRAY_BUFFER, 0, vertices.size() * sizeof(HandVertex), vertices.data()));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+}
+
 void Geometry::CreateAxes() {
     struct AxesVertices {
         float positions[6][3];
@@ -943,6 +977,8 @@ void Scene::Clear() {
     BoxProgram.Clear();
     Box.Clear();
     Cylinder.Clear();
+    HandMesh.Clear();
+    HandVisible = false;
     CircleProgram.Clear();
     DebugProgram.Clear();
     DebugQuad.Clear();
@@ -958,6 +994,17 @@ void Scene::SetDebugText(const char* text) {
     std::strncpy(DebugText, text, sizeof(DebugText) - 1);
     DebugText[sizeof(DebugText) - 1] = 0;
     DebugDirty = true;
+}
+
+void Scene::CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount) {
+    if (HandMesh.VertexBuffer != 0 || indices.empty() || vertexCount == 0) return;
+    HandMesh.CreateHandMesh(indices, vertexCount);
+    HandMesh.CreateVAO();
+}
+
+void Scene::UpdateHandMesh(const std::vector<OVR::Vector3f>& positions, bool visible) {
+    HandVisible = visible && HandMesh.VertexBuffer != 0;
+    if (HandVisible) HandMesh.UpdateHandMesh(positions);
 }
 
 bool Scene::IsCreated() {
@@ -987,6 +1034,7 @@ void Scene::DestroyVAOs() {
         Axes.DestroyVAO();
         Box.DestroyVAO();
         Cylinder.DestroyVAO();
+        if (HandMesh.VertexArrayObject != 0) HandMesh.DestroyVAO();
         DebugQuad.DestroyVAO();
 
         CreatedVAOs = false;
@@ -1077,6 +1125,7 @@ void Scene::Destroy() {
     BoxProgram.Destroy();
     Box.Destroy();
     Cylinder.Destroy();
+    if (HandMesh.VertexBuffer != 0) HandMesh.Destroy();
     CircleProgram.Destroy();
     DebugProgram.Destroy();
     DebugQuad.Destroy();
@@ -1251,6 +1300,28 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         }
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));
+    }
+    {
+        // Runtime hand mesh skinned to the same joints used for dial input.
+        if (scene.HandVisible) {
+            auto& prg = scene.BoxProgram;
+            GL(glUseProgram(prg.Program));
+            GL(glBindVertexArray(scene.HandMesh.VertexArrayObject));
+            GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+                prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+            const Matrix4f model = Matrix4f::Identity();
+            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                1, GL_TRUE, &model.M[0][0]));
+            GL(glDepthMask(GL_FALSE));
+            GL(glEnable(GL_DEPTH_TEST));
+            GL(glDisable(GL_CULL_FACE));
+            GL(glEnable(GL_BLEND));
+            GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+            GL(glDrawElements(GL_TRIANGLES, scene.HandMesh.IndexCount, GL_UNSIGNED_SHORT, nullptr));
+            GL(glDepthMask(GL_TRUE));
+            GL(glBindVertexArray(0));
+            GL(glUseProgram(0));
+        }
     }
     {
         auto& prg = scene.DebugProgram;
