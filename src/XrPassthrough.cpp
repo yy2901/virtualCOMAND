@@ -1277,13 +1277,11 @@ int main() {
             app.appRenderer.scene.DialRadius = dialInput.radius;
             if (dialInput.touching) {
                 const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
-                const float tiltRadians = 12.0f * 3.14159265f / 180.0f;
-                const OVR::Quatf tiltRotation = abs(dialInput.tilt) == 1
-                    ? OVR::Quatf(OVR::Vector3f(0, 0, 1), dialInput.tilt * tiltRadians)
-                    : OVR::Quatf(OVR::Vector3f(1, 0, 0),
-                        (dialInput.tilt == 2 ? 1 : dialInput.tilt == -2 ? -1 : 0) * tiltRadians);
                 app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
-                    tiltRotation * OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
+                    OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
+                app.appRenderer.scene.dial.Pose.Translation +=
+                    dialInput.pose.Rotation.Rotate(OVR::Vector3f(
+                        dialInput.displacementX, 0, dialInput.displacementForward));
                 if (dialInput.pressing) {
                     app.appRenderer.scene.dial.Pose.Translation -=
                         dialInput.pose.Rotation.Rotate(OVR::Vector3f(0, 0.01f, 0));
@@ -1305,13 +1303,16 @@ int main() {
             dialInput.tilt == 2 ? "FORWARD" : dialInput.tilt == -2 ? "BACK" : "NONE";
         char debugText[256];
         snprintf(debugText, sizeof(debugText),
-            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nMESH %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s\nTILT %s  STEPS %d",
+            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTILT %s %.0fMM  STEPS %d",
             dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
+            dialInput.straightFingers,
             handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
             dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
             int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
             dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",
-            tiltName, dialInput.rotationSteps);
+            dialInput.pressCount, tiltName,
+            1000.0f * std::hypot(dialInput.displacementX, dialInput.displacementForward),
+            dialInput.rotationSteps);
         app.appRenderer.scene.SetDebugText(debugText);
 
         XrViewState viewState = {XR_TYPE_VIEW_STATE};

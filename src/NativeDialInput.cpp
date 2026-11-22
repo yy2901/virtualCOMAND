@@ -20,6 +20,50 @@ Vector3f ProjectOnPlane(const Vector3f& value, const Vector3f& normal) {
     return value - normal * value.Dot(normal);
 }
 
+bool FingerExtended(const XrHandJointLocationsEXT& hand, XrHandJointEXT a,
+                    XrHandJointEXT b, XrHandJointEXT c, XrHandJointEXT tip,
+                    float minRatio, float minOutward) {
+    if (!Valid(hand, a) || !Valid(hand, b) || !Valid(hand, c) ||
+        !Valid(hand, tip) || !Valid(hand, XR_HAND_JOINT_PALM_EXT)) return false;
+    const Vector3f p0 = Point(hand, a), p1 = Point(hand, b);
+    const Vector3f p2 = Point(hand, c), p3 = Point(hand, tip);
+    const float path = (p1-p0).Length() + (p2-p1).Length() + (p3-p2).Length();
+    if (path < 0.01f) return false;
+    const Vector3f reach = p3-p0;
+    const Vector3f outward = p0-Point(hand, XR_HAND_JOINT_PALM_EXT);
+    return reach.Length() / path > minRatio &&
+        (outward.LengthSq() < 1e-8f ||
+         reach.Normalized().Dot(outward.Normalized()) > minOutward);
+}
+
+int CountStraightFingers(const XrHandJointLocationsEXT& hand) {
+    const Vector3f palm = Valid(hand, XR_HAND_JOINT_PALM_EXT)
+        ? Point(hand, XR_HAND_JOINT_PALM_EXT) : Vector3f(0);
+    const float palmWidth = Valid(hand, XR_HAND_JOINT_INDEX_METACARPAL_EXT) &&
+        Valid(hand, XR_HAND_JOINT_LITTLE_METACARPAL_EXT)
+        ? (Point(hand, XR_HAND_JOINT_INDEX_METACARPAL_EXT) -
+           Point(hand, XR_HAND_JOINT_LITTLE_METACARPAL_EXT)).Length() : 0.0f;
+    int count = 0;
+    if (FingerExtended(hand, XR_HAND_JOINT_THUMB_METACARPAL_EXT,
+        XR_HAND_JOINT_THUMB_PROXIMAL_EXT, XR_HAND_JOINT_THUMB_DISTAL_EXT,
+        XR_HAND_JOINT_THUMB_TIP_EXT, 0.72f, -1.0f) &&
+        Valid(hand, XR_HAND_JOINT_THUMB_TIP_EXT) && palmWidth > 0.01f &&
+        (Point(hand, XR_HAND_JOINT_THUMB_TIP_EXT)-palm).Length() > palmWidth * 0.65f) ++count;
+    if (FingerExtended(hand, XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
+        XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT, XR_HAND_JOINT_INDEX_DISTAL_EXT,
+        XR_HAND_JOINT_INDEX_TIP_EXT, 0.82f, 0.0f)) ++count;
+    if (FingerExtended(hand, XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT,
+        XR_HAND_JOINT_MIDDLE_INTERMEDIATE_EXT, XR_HAND_JOINT_MIDDLE_DISTAL_EXT,
+        XR_HAND_JOINT_MIDDLE_TIP_EXT, 0.82f, 0.0f)) ++count;
+    if (FingerExtended(hand, XR_HAND_JOINT_RING_PROXIMAL_EXT,
+        XR_HAND_JOINT_RING_INTERMEDIATE_EXT, XR_HAND_JOINT_RING_DISTAL_EXT,
+        XR_HAND_JOINT_RING_TIP_EXT, 0.82f, 0.0f)) ++count;
+    if (FingerExtended(hand, XR_HAND_JOINT_LITTLE_PROXIMAL_EXT,
+        XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT, XR_HAND_JOINT_LITTLE_DISTAL_EXT,
+        XR_HAND_JOINT_LITTLE_TIP_EXT, 0.82f, 0.0f)) ++count;
+    return count;
+}
+
 bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
                  Vector3f& normal, Vector3f& forward, float& errorMm,
                  float& radius) {
@@ -107,7 +151,10 @@ void NativeDialInput::Release() {
     touching = false;
     pressing = false;
     tilt = 0;
+    displacementX = displacementForward = 0;
     rotationDegrees = 0.0f;
+    lastPalmTime = 0;
+    filteredDownSpeed = downTravel = 0;
 }
 
 void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
@@ -116,9 +163,12 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
     constexpr XrHandJointEXT tips[5] = {XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT,
         XR_HAND_JOINT_MIDDLE_TIP_EXT, XR_HAND_JOINT_RING_TIP_EXT, XR_HAND_JOINT_LITTLE_TIP_EXT};
     for (XrHandJointEXT tip : tips) tipCount += Valid(hand, tip);
+    straightFingers = CountStraightFingers(hand);
     Vector3f center, normal, forward;
     float candidateRadius = radius;
-    flatHand = FitTipPlane(hand, center, normal, forward, planeErrorMm, candidateRadius);
+    planeErrorMm = 0.0f;
+    flatHand = straightFingers == 5 &&
+        FitTipPlane(hand, center, normal, forward, planeErrorMm, candidateRadius);
 
     if (flatHand) {
         Release();
@@ -163,8 +213,9 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
     const Vector3f palm = Point(hand, XR_HAND_JOINT_PALM_EXT);
     const Vector3f indexBase = Point(hand, XR_HAND_JOINT_INDEX_METACARPAL_EXT);
     const Vector3f littleBase = Point(hand, XR_HAND_JOINT_LITTLE_METACARPAL_EXT);
-    const bool gripping = (Point(hand, XR_HAND_JOINT_INDEX_TIP_EXT) - palm).Length() < 0.105f &&
-        (Point(hand, XR_HAND_JOINT_MIDDLE_TIP_EXT) - palm).Length() < 0.1155f;
+    const bool gripping = straightFingers <= 3 &&
+        (Point(hand, XR_HAND_JOINT_INDEX_TIP_EXT) - palm).Length() < 0.13f &&
+        (Point(hand, XR_HAND_JOINT_MIDDLE_TIP_EXT) - palm).Length() < 0.14f;
     const Vector3f up = pose.Rotation.Rotate(Vector3f(0, 1, 0));
     const Vector3f right = pose.Rotation.Rotate(Vector3f(1, 0, 0));
     const Vector3f front = pose.Rotation.Rotate(Vector3f(0, 0, 1));
@@ -179,16 +230,41 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
         touching = true;
         contactPalm = palm;
         contactHeading = heading;
+        lastPalm = palm;
+        lastPalmTime = time;
+        filteredDownSpeed = downTravel = 0;
         lastAngle = accumulatedAngle = 0.0f;
         lastContactStep = 0;
     }
     const Vector3f move = palm - contactPalm;
-    const float depth = -move.Dot(up);
-    pressing = depth >= 0.045f * (pressing ? 0.65f : 1.0f);
+    if (lastPalmTime != 0 && time > lastPalmTime) {
+        const float dt = float(time - lastPalmTime) * 1e-9f;
+        if (dt >= 0.005f && dt <= 0.08f) {
+            const float drop = lastPalm.y - palm.y;
+            const float speed = std::clamp(drop / dt, -2.0f, 2.0f);
+            filteredDownSpeed = 0.65f * filteredDownSpeed + 0.35f * speed;
+            downTravel = speed > 0.15f
+                ? std::min(0.06f, downTravel + std::max(0.0f, drop)) : 0.0f;
+            if (filteredDownSpeed > 0.45f && downTravel > 0.012f &&
+                (lastPressTime == 0 || time - lastPressTime > 300000000)) {
+                lastPressTime = time;
+                ++pressCount;
+                downTravel = 0;
+            }
+        } else {
+            filteredDownSpeed = downTravel = 0;
+        }
+    }
+    lastPalm = palm;
+    lastPalmTime = time;
+    pressing = lastPressTime != 0 && time - lastPressTime < 180000000;
     const float x = move.Dot(right), y = move.Dot(front);
     const float planar = std::hypot(x, y);
-    if (planar >= 0.065f) tilt = std::fabs(x) > std::fabs(y) ? (x > 0 ? 1 : -1) : (y > 0 ? 2 : -2);
-    else if (planar < 0.065f * 0.65f) tilt = 0;
+    displacementX = std::clamp(x, -0.06f, 0.06f);
+    displacementForward = std::clamp(y, -0.06f, 0.06f);
+    if (planar >= 0.025f) tilt = std::fabs(x) > std::fabs(y)
+        ? (x > 0 ? 1 : -1) : (y > 0 ? 2 : -2);
+    else if (planar < 0.015f) tilt = 0;
     const float angle = SignedAngle(contactHeading, heading, up);
     accumulatedAngle += DeltaAngle(lastAngle, angle);
     lastAngle = angle;

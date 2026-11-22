@@ -10,13 +10,17 @@ struct NativeDialInput {
     bool tracked = false;
     bool flatHand = false;
     int tipCount = 0;
+    int straightFingers = 0;
     float holdProgress = 0.0f;
     float planeErrorMm = 0.0f;
     bool placed = false;
     bool touching = false;
     bool pressing = false;
+    int pressCount = 0;
     int rotationSteps = 0;
     int tilt = 0; // -1/+1 horizontal, -2/+2 forward/back
+    float displacementX = 0.0f;
+    float displacementForward = 0.0f;
     float rotationDegrees = 0.0f;
     OVR::Posef pose = OVR::Posef::Identity();
     float radius = 0.055f;
@@ -32,6 +36,11 @@ private:
     float stableRadius = 0.055f;
     OVR::Vector3f contactPalm;
     OVR::Vector3f contactHeading;
+    OVR::Vector3f lastPalm;
+    XrTime lastPalmTime = 0;
+    XrTime lastPressTime = 0;
+    float filteredDownSpeed = 0.0f;
+    float downTravel = 0.0f;
     float lastAngle = 0.0f;
     float accumulatedAngle = 0.0f;
     int lastContactStep = 0;
