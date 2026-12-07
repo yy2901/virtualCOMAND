@@ -34,6 +34,8 @@ Copyright	:	Copyright (c) Facebook Technologies, LLC and its affiliates. All rig
 #include <math.h>
 #include <time.h>
 #include <vector>
+#include <algorithm>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 
@@ -1073,9 +1075,13 @@ void Scene::Clear() {
     DebugProgram.Clear();
     DebugQuad.Clear();
     DebugTexture = 0;
+    UiTexture = 0;
     DebugText[0] = 0;
     DebugDirty = true;
+    UiDirty = true;
+    UiFocus = 7;
     DebugPose = OVR::Posef::Identity();
+    UiPose = OVR::Posef::Identity();
     dial.Clear();
     DialRadius = 0.055f;
 }
@@ -1085,6 +1091,12 @@ void Scene::SetDebugText(const char* text) {
     std::strncpy(DebugText, text, sizeof(DebugText) - 1);
     DebugText[sizeof(DebugText) - 1] = 0;
     DebugDirty = true;
+}
+
+void Scene::SetUiFocus(int focus) {
+    if (UiFocus == focus) return;
+    UiFocus = focus;
+    UiDirty = true;
 }
 
 void Scene::CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount) {
@@ -1203,7 +1215,16 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
+    GL(glGenTextures(1, &UiTexture));
+    GL(glBindTexture(GL_TEXTURE_2D, UiTexture));
+    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 640, 400, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    GL(glBindTexture(GL_TEXTURE_2D, 0));
     DebugDirty = true;
+    UiDirty = true;
 
     CreatedScene = true;
 
@@ -1230,6 +1251,7 @@ void Scene::Destroy() {
     DebugProgram.Destroy();
     DebugQuad.Destroy();
     GL(glDeleteTextures(1, &DebugTexture));
+    GL(glDeleteTextures(1, &UiTexture));
     CreatedScene = false;
 }
 
@@ -1308,8 +1330,69 @@ static void UploadDebugTexture(Scene& scene) {
     scene.DebugDirty = false;
 }
 
+static void UploadUiTexture(Scene& scene) {
+    if (!scene.UiDirty) return;
+    constexpr int width = 640, height = 400;
+    std::vector<uint8_t> pixels(width * height * 4, 0);
+    auto rect = [&](int left, int top, int right, int bottom,
+                    uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+        for (int y = std::max(0, top); y < std::min(height, bottom); ++y) {
+            for (int x = std::max(0, left); x < std::min(width, right); ++x) {
+                const int i = (y * width + x) * 4;
+                pixels[i] = r; pixels[i + 1] = g;
+                pixels[i + 2] = b; pixels[i + 3] = a;
+            }
+        }
+    };
+    auto label = [&](int x, int y, const char* text, int scale,
+                     uint8_t r, uint8_t g, uint8_t b) {
+        for (const unsigned char* p = (const unsigned char*)text; *p; ++p, x += 9 * scale) {
+            if (*p >= 128) continue;
+            for (int gy = 0; gy < 8; ++gy) {
+                for (int gx = 0; gx < 8; ++gx) {
+                    if (font8x8_basic[*p][gy] & (1 << gx))
+                        rect(x + gx * scale, y + gy * scale,
+                             x + (gx + 1) * scale, y + (gy + 1) * scale,
+                             r, g, b, 255);
+                }
+            }
+        }
+    };
+    rect(0, 0, width, height, 9, 20, 30, 240);
+    rect(0, 0, width, 4, 69, 222, 207, 255);
+    label(34, 17, "VIRTUAL COMAND / GRID", 2, 224, 245, 246);
+    char focusText[32];
+    std::snprintf(focusText, sizeof(focusText), "FOCUS %02d / 15", scene.UiFocus + 1);
+    label(34, 51, focusText, 2, 94, 228, 210);
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 5; ++col) {
+            const int index = row * 5 + col;
+            const int x = 34 + col * 115, y = 96 + row * 92;
+            const bool focused = index == scene.UiFocus;
+            rect(x, y, x + 108, y + 82,
+                 focused ? 82 : 35, focused ? 235 : 63,
+                 focused ? 218 : 79, 255);
+            rect(x + 4, y + 4, x + 104, y + 78,
+                 focused ? 18 : 16, focused ? 74 : 35,
+                 focused ? 76 : 48, 255);
+            char number[8];
+            std::snprintf(number, sizeof(number), "%02d", index + 1);
+            label(x + 35, y + 28, number, 2,
+                  focused ? 255 : 170, focused ? 255 : 193,
+                  focused ? 255 : 207);
+        }
+    }
+    label(34, 379, "TILT: MOVE    TURN: NEXT / PREV", 1, 155, 183, 195);
+    GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
+    GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
+                       GL_RGBA, GL_UNSIGNED_BYTE, pixels.data()));
+    GL(glBindTexture(GL_TEXTURE_2D, 0));
+    scene.UiDirty = false;
+}
+
 void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
     UploadDebugTexture(scene);
+    UploadUiTexture(scene);
     // Update the scene matrices.
     GL(glBindBuffer(GL_UNIFORM_BUFFER, scene.SceneMatrices));
     GL(Matrix4f* sceneMatrices = (Matrix4f*)glMapBufferRange(
@@ -1423,6 +1506,25 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             GL(glBindVertexArray(0));
             GL(glUseProgram(0));
         }
+    }
+    {
+        auto& prg = scene.DebugProgram;
+        GL(glUseProgram(prg.Program));
+        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+        Matrix4f model = Matrix4f(scene.UiPose) * Matrix4f::Scaling(1.5f, 1.66f, 1.0f);
+        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            1, GL_TRUE, &model.M[0][0]));
+        GL(glActiveTexture(GL_TEXTURE0));
+        GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
+        GL(glDisable(GL_DEPTH_TEST));
+        GL(glEnable(GL_BLEND));
+        GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount, GL_UNSIGNED_SHORT, nullptr));
+        GL(glBindTexture(GL_TEXTURE_2D, 0));
+        GL(glBindVertexArray(0));
+        GL(glUseProgram(0));
     }
     {
         auto& prg = scene.DebugProgram;

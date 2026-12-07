@@ -119,7 +119,10 @@ bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
     if (a[2][2] < a[least][least]) least = 2;
     normal = Vector3f(v[0][least], v[1][least], v[2][least]).Normalized();
     if (normal.y < 0) normal = -normal;
-    const Vector3f projectedMiddle = ProjectOnPlane(tips[2] - center, normal);
+    // Use the middle finger's own axis as dial forward. The fingertip
+    // centroid is offset by the thumb and must not define this heading.
+    const Vector3f projectedMiddle = ProjectOnPlane(
+        tips[2] - Point(hand, XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT), normal);
     if (projectedMiddle.LengthSq() < 1e-8f) return false;
     forward = projectedMiddle.Normalized();
     float maxError = 0;

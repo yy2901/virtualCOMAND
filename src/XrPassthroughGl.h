@@ -115,6 +115,7 @@ struct Scene {
     bool IsCreated();
     void SetClearColor(const float* c);
     void SetDebugText(const char* text);
+    void SetUiFocus(int focus);
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
     void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
                         const std::vector<OVR::Vector3f>& normals, bool visible);
@@ -138,9 +139,13 @@ struct Scene {
     Program DebugProgram;
     Geometry DebugQuad;
     GLuint DebugTexture;
+    GLuint UiTexture;
     char DebugText[256];
     bool DebugDirty;
+    bool UiDirty;
+    int UiFocus;
     OVR::Posef DebugPose;
+    OVR::Posef UiPose;
     float ClearColor[4];
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
     TrackedController dial;

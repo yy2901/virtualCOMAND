@@ -33,6 +33,7 @@ Authors   :
 #include <time.h>
 
 #include <vector>
+#include <algorithm>
 
 #if defined(ANDROID)
 #include <unistd.h>
@@ -902,6 +903,9 @@ int main() {
     OXR(xrCreateHandTrackerEXT(app.Session, &handCreateInfo, &rightHandTracker));
     NativeDialInput dialInput;
     NativeHandMesh handMesh;
+    int uiFocus = 7;
+    int previousTilt = 0;
+    int previousRotationSteps = 0;
     if (supportsHandMesh && !handMesh.Load(rightHandTracker, getHandMesh)) {
         ALOGE("Failed to load runtime hand mesh; hand joint input remains available");
     }
@@ -1269,6 +1273,21 @@ int main() {
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
+            if (dialInput.tilt != previousTilt && dialInput.tilt != 0) {
+                int col = uiFocus % 5, row = uiFocus / 5;
+                if (dialInput.tilt == 1) col = std::min(4, col + 1);
+                else if (dialInput.tilt == -1) col = std::max(0, col - 1);
+                else if (dialInput.tilt == 2) row = std::max(0, row - 1);
+                else if (dialInput.tilt == -2) row = std::min(2, row + 1);
+                uiFocus = row * 5 + col;
+            }
+            previousTilt = dialInput.tilt;
+            const int rotationDelta = dialInput.rotationSteps - previousRotationSteps;
+            if (rotationDelta != 0) {
+                uiFocus = (uiFocus + rotationDelta % 15 + 15) % 15;
+                previousRotationSteps = dialInput.rotationSteps;
+            }
+            app.appRenderer.scene.SetUiFocus(uiFocus);
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
             app.appRenderer.scene.DialRadius = dialInput.radius;
@@ -1298,9 +1317,12 @@ int main() {
                 app.HeadSpace, app.LocalSpace, frameState.predictedDisplayTime, &loc));
             xfLocalFromHead = loc.pose;
         }
+        app.appRenderer.scene.UiPose = OvrFromXr(xfLocalFromHead);
+        app.appRenderer.scene.UiPose.Translation +=
+            app.appRenderer.scene.UiPose.Rotation.Rotate(OVR::Vector3f(0, 0.13f, -1.2f));
         app.appRenderer.scene.DebugPose = OvrFromXr(xfLocalFromHead);
         app.appRenderer.scene.DebugPose.Translation +=
-            app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, -0.13f, -0.85f));
+            app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, -0.50f, -0.85f));
         const char* tiltName = dialInput.tilt == 1 ? "RIGHT" : dialInput.tilt == -1 ? "LEFT" :
             dialInput.tilt == 2 ? "FORWARD" : dialInput.tilt == -2 ? "BACK" : "NONE";
         char debugText[256];
