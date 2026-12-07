@@ -50,7 +50,7 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
             if (std::fabs(dx) > std::fabs(dz)) {
                 horizontalSteps = dx > 0 ? 1 : -1;
             } else {
-                verticalSteps = dz > 0 ? 1 : -1;
+                verticalSteps = dz > 0 ? -1 : 1;
             }
             stepX = local.x;
             stepZ = local.z;

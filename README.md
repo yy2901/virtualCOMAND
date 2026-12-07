@@ -25,11 +25,7 @@ In the Clickwheel tab, lower the right index fingertip onto **UP**, **DOWN**, **
 
 In the Touchpad tab, touch the flat square with the right index fingertip and slide roughly left, right, up, or down. Each 20 mm of movement along the dominant direction moves focus by one grid cell, clamped at the grid edge. A short tap with less than 10 mm of motion selects the focused cell when the finger lifts. The debug panel shows contact, swipe steps, tap count, and focus.
 
-### Surface placement
-
-The Clickwheel uses the same five-finger, one-second hand placement. It renders as a flat surface with no cylinder body. If Quest Space Setup has captured a nearby horizontal surface, the app projects that hand placement onto the closest Scene plane large enough for the wheel, leaves 3 mm of clearance below the wheel, and projects the middle finger's direction onto the surface as **UP**. The plane must be within 35 cm of the hand placement. The debug panel reports `SURFACE FITTED` and the number of discovered planes. If no suitable plane or Scene permission is available, it reports `SURFACE PALM` and keeps the hand placement.
-
-On the headset, grant the app's spatial data permission when prompted. A captured room from **Space Setup** is required for Scene planes. The prototype still uses the opaque XR background, so the physical surface is not shown; the `SURFACE` line is the current alignment diagnostic.
+The Clickwheel and Touchpad render as flat surfaces with no cylinder body. They use the five-finger hand placement, offset 15 mm downward from the fitted fingertip plane. Neither control needs a room scan or spatial data permission.
 
 The dial is a 16 mm thick cylinder with a smoothly rounded edge and a lightweight procedural rough-metal shader. Hand geometry renders as a white rim. Live camera reflections were removed because they caused visible lag; the APK does not request headset camera access.
 
