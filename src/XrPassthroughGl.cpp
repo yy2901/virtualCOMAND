@@ -406,6 +406,28 @@ void Geometry::CreateCylinder() {
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 }
 
+void Geometry::CreateWheelQuad() {
+    struct Vertex { float position[3]; float uv[2]; };
+    const Vertex vertices[4] = {
+        {{-1, 0.009f, 1}, {0, 0}}, {{1, 0.009f, 1}, {1, 0}},
+        {{-1, 0.009f, -1}, {0, 1}}, {{1, 0.009f, -1}, {1, 1}}};
+    const uint16_t indices[6] = {0, 2, 1, 1, 2, 3};
+    VertexCount = 4;
+    IndexCount = 6;
+    VertexAttribs[0] = {VERTEX_ATTRIBUTE_LOCATION_POSITION, 3, GL_FLOAT,
+        GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, position)};
+    VertexAttribs[1] = {VERTEX_ATTRIBUTE_LOCATION_UV, 2, GL_FLOAT,
+        GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, uv)};
+    GL(glGenBuffers(1, &VertexBuffer));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
+    GL(glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW));
+    GL(glGenBuffers(1, &IndexBuffer));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBuffer));
+    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
+}
+
 struct HandVertex {
     float position[3];
     float normal[3];
@@ -1074,12 +1096,17 @@ void Scene::Clear() {
     CircleProgram.Clear();
     DebugProgram.Clear();
     DebugQuad.Clear();
+    WheelQuad.Clear();
     DebugTexture = 0;
     UiTexture = 0;
+    WheelTexture = 0;
     DebugText[0] = 0;
     DebugDirty = true;
     UiDirty = true;
     UiFocus = 7;
+    UiMode = 0;
+    UiSelected = -1;
+    UiClicks = 0;
     DebugPose = OVR::Posef::Identity();
     UiPose = OVR::Posef::Identity();
     dial.Clear();
@@ -1096,6 +1123,19 @@ void Scene::SetDebugText(const char* text) {
 void Scene::SetUiFocus(int focus) {
     if (UiFocus == focus) return;
     UiFocus = focus;
+    UiDirty = true;
+}
+
+void Scene::SetUiMode(int mode) {
+    if (UiMode == mode) return;
+    UiMode = mode;
+    UiDirty = true;
+}
+
+void Scene::SetUiSelection(int selected, int clicks) {
+    if (UiSelected == selected && UiClicks == clicks) return;
+    UiSelected = selected;
+    UiClicks = clicks;
     UiDirty = true;
 }
 
@@ -1127,6 +1167,7 @@ void Scene::CreateVAOs() {
         Box.CreateVAO();
         Cylinder.CreateVAO();
         DebugQuad.CreateVAO();
+        WheelQuad.CreateVAO();
 
         CreatedVAOs = true;
     }
@@ -1140,6 +1181,7 @@ void Scene::DestroyVAOs() {
         Cylinder.DestroyVAO();
         if (HandMesh.VertexArrayObject != 0) HandMesh.DestroyVAO();
         DebugQuad.DestroyVAO();
+        WheelQuad.DestroyVAO();
 
         CreatedVAOs = false;
     }
@@ -1182,6 +1224,7 @@ void Scene::Create() {
     }
     Box.CreateBox();
     Cylinder.CreateCylinder();
+    WheelQuad.CreateWheelQuad();
 
     // Circle
     if (!CircleProgram.Create(CIRCLE_VERTEX_SHADER, CIRCLE_FRAGMENT_SHADER)) {
@@ -1223,6 +1266,54 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
+    std::vector<uint8_t> wheelPixels(256 * 256 * 4, 0);
+    auto wheelPixel = [&](int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+        if (x < 0 || x >= 256 || y < 0 || y >= 256) return;
+        const int i = (y * 256 + x) * 4;
+        wheelPixels[i] = r; wheelPixels[i + 1] = g;
+        wheelPixels[i + 2] = b; wheelPixels[i + 3] = a;
+    };
+    for (int y = 0; y < 256; ++y) {
+        for (int x = 0; x < 256; ++x) {
+            const float dx = (x - 127.5f) / 127.5f;
+            const float dz = (127.5f - y) / 127.5f;
+            const float r = std::hypot(dx, dz);
+            if (r > 0.82f) continue;
+            const bool center = r < 0.31f;
+            const bool divider = !center && std::fabs(std::fabs(dx) - std::fabs(dz)) < 0.012f;
+            const bool border = std::fabs(r - 0.31f) < 0.015f ||
+                                std::fabs(r - 0.80f) < 0.015f;
+            wheelPixel(x, y,
+                border ? 116 : center ? 30 : divider ? 78 : 22,
+                border ? 238 : center ? 89 : divider ? 160 : 52,
+                border ? 221 : center ? 94 : divider ? 167 : 65, 240);
+        }
+    }
+    auto wheelLabel = [&](int x, int y, const char* word) {
+        for (const unsigned char* p = (const unsigned char*)word; *p; ++p, x += 18) {
+            for (int gy = 0; gy < 8; ++gy)
+                for (int gx = 0; gx < 8; ++gx)
+                    if (font8x8_basic[*p][gy] & (1 << gx))
+                        for (int sy = 0; sy < 2; ++sy)
+                            for (int sx = 0; sx < 2; ++sx)
+                                wheelPixel(x + gx * 2 + sx, y + gy * 2 + sy,
+                                           230, 251, 248, 255);
+        }
+    };
+    wheelLabel(110, 47, "UP");
+    wheelLabel(110, 193, "DN");
+    wheelLabel(57, 119, "L");
+    wheelLabel(183, 119, "R");
+    wheelLabel(110, 119, "OK");
+    GL(glGenTextures(1, &WheelTexture));
+    GL(glBindTexture(GL_TEXTURE_2D, WheelTexture));
+    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0,
+                    GL_RGBA, GL_UNSIGNED_BYTE, wheelPixels.data()));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    GL(glBindTexture(GL_TEXTURE_2D, 0));
     DebugDirty = true;
     UiDirty = true;
 
@@ -1250,8 +1341,10 @@ void Scene::Destroy() {
     CircleProgram.Destroy();
     DebugProgram.Destroy();
     DebugQuad.Destroy();
+    WheelQuad.Destroy();
     GL(glDeleteTextures(1, &DebugTexture));
     GL(glDeleteTextures(1, &UiTexture));
+    GL(glDeleteTextures(1, &WheelTexture));
     CreatedScene = false;
 }
 
@@ -1360,18 +1453,32 @@ static void UploadUiTexture(Scene& scene) {
     };
     rect(0, 0, width, height, 9, 20, 30, 240);
     rect(0, 0, width, 4, 69, 222, 207, 255);
-    label(34, 17, "VIRTUAL COMAND / GRID", 2, 224, 245, 246);
+    label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
+    rect(338, 12, 426, 42, scene.UiMode == 0 ? 45 : 23,
+         scene.UiMode == 0 ? 168 : 57, scene.UiMode == 0 ? 167 : 73, 255);
+    rect(438, 12, 626, 42, scene.UiMode == 1 ? 45 : 23,
+         scene.UiMode == 1 ? 168 : 57, scene.UiMode == 1 ? 167 : 73, 255);
+    label(346, 18, "DIAL", 2, 231, 250, 247);
+    label(444, 18, "CLICKWHEEL", 2, 231, 250, 247);
     char focusText[32];
     std::snprintf(focusText, sizeof(focusText), "FOCUS %02d / 15", scene.UiFocus + 1);
     label(34, 51, focusText, 2, 94, 228, 210);
+    if (scene.UiClicks > 0) {
+        char selectedText[48];
+        std::snprintf(selectedText, sizeof(selectedText), "SELECT %02d  CLICKS %d",
+                      scene.UiSelected + 1, scene.UiClicks);
+        label(355, 54, selectedText, 1, 246, 217, 125);
+    }
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 5; ++col) {
             const int index = row * 5 + col;
             const int x = 34 + col * 115, y = 96 + row * 92;
             const bool focused = index == scene.UiFocus;
+            const bool selected = index == scene.UiSelected;
             rect(x, y, x + 108, y + 82,
-                 focused ? 82 : 35, focused ? 235 : 63,
-                 focused ? 218 : 79, 255);
+                 focused ? 82 : selected ? 230 : 35,
+                 focused ? 235 : selected ? 181 : 63,
+                 focused ? 218 : selected ? 91 : 79, 255);
             rect(x + 4, y + 4, x + 104, y + 78,
                  focused ? 18 : 16, focused ? 74 : 35,
                  focused ? 76 : 48, 255);
@@ -1382,7 +1489,10 @@ static void UploadUiTexture(Scene& scene) {
                   focused ? 255 : 207);
         }
     }
-    label(34, 379, "TWO FINGERS IN DIAL: TURN TO SELECT", 1, 155, 183, 195);
+    label(34, 379, scene.UiMode == 0
+          ? "DIAL: TWO FINGERS TO TURN / LEFT PINCH: TAB"
+          : "WHEEL: TAP OR SWIPE / LEFT PINCH: TAB",
+          1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
     GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                        GL_RGBA, GL_UNSIGNED_BYTE, pixels.data()));
@@ -1484,6 +1594,31 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         }
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));
+    }
+    {
+        if (scene.UiMode == 1 && scene.dial.Active) {
+            auto& prg = scene.DebugProgram;
+            GL(glUseProgram(prg.Program));
+            GL(glBindVertexArray(scene.WheelQuad.VertexArrayObject));
+            GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+                prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+            const Matrix4f model = Matrix4f(scene.dial.Pose) *
+                Matrix4f::Scaling(scene.DialRadius, 1.0f, scene.DialRadius);
+            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                1, GL_TRUE, &model.M[0][0]));
+            GL(glActiveTexture(GL_TEXTURE0));
+            GL(glBindTexture(GL_TEXTURE_2D, scene.WheelTexture));
+            GL(glDepthMask(GL_FALSE));
+            GL(glEnable(GL_DEPTH_TEST));
+            GL(glEnable(GL_BLEND));
+            GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+            GL(glDrawElements(GL_TRIANGLES, scene.WheelQuad.IndexCount,
+                              GL_UNSIGNED_SHORT, nullptr));
+            GL(glDepthMask(GL_TRUE));
+            GL(glBindTexture(GL_TEXTURE_2D, 0));
+            GL(glBindVertexArray(0));
+            GL(glUseProgram(0));
+        }
     }
     {
         // Runtime hand mesh skinned to the same joints used for dial input.

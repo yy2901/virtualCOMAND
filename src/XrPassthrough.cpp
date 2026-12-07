@@ -53,6 +53,7 @@ Authors   :
 #include "XrPassthroughGl.h"
 #include "NativeDialInput.h"
 #include "NativeHandMesh.h"
+#include "ClickwheelInput.h"
 
 using namespace OVR;
 
@@ -901,9 +902,17 @@ int main() {
     handCreateInfo.hand = XR_HAND_RIGHT_EXT;
     handCreateInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
     OXR(xrCreateHandTrackerEXT(app.Session, &handCreateInfo, &rightHandTracker));
+    XrHandTrackerEXT leftHandTracker = XR_NULL_HANDLE;
+    handCreateInfo.hand = XR_HAND_LEFT_EXT;
+    OXR(xrCreateHandTrackerEXT(app.Session, &handCreateInfo, &leftHandTracker));
     NativeDialInput dialInput;
     NativeHandMesh handMesh;
+    ClickwheelInput clickwheel;
     int uiFocus = 7;
+    int uiMode = 0;
+    int uiSelected = -1;
+    int uiClicks = 0;
+    bool leftPinchHeld = false;
     int previousRotationSteps = 0;
     if (supportsHandMesh && !handMesh.Load(rightHandTracker, getHandMesh)) {
         ALOGE("Failed to load runtime hand mesh; hand joint input remains available");
@@ -1261,6 +1270,36 @@ int main() {
         XrFrameBeginInfo beginFrameDesc = {XR_TYPE_FRAME_BEGIN_INFO};
         OXR(xrBeginFrame(app.Session, &beginFrameDesc));
 
+        if (leftHandTracker != XR_NULL_HANDLE) {
+            XrHandJointLocationEXT leftJoints[XR_HAND_JOINT_COUNT_EXT]{};
+            XrHandJointLocationsEXT leftHand{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
+            leftHand.jointCount = XR_HAND_JOINT_COUNT_EXT;
+            leftHand.jointLocations = leftJoints;
+            XrHandJointsLocateInfoEXT leftLocate{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
+            leftLocate.baseSpace = app.LocalSpace;
+            leftLocate.time = frameState.predictedDisplayTime;
+            const XrResult leftResult = xrLocateHandJointsEXT(leftHandTracker, &leftLocate, &leftHand);
+            constexpr XrSpaceLocationFlags positionValid = XR_SPACE_LOCATION_POSITION_VALID_BIT;
+            if (XR_SUCCEEDED(leftResult) && leftHand.isActive &&
+                (leftJoints[XR_HAND_JOINT_THUMB_TIP_EXT].locationFlags & positionValid) &&
+                (leftJoints[XR_HAND_JOINT_INDEX_TIP_EXT].locationFlags & positionValid)) {
+                const OVR::Vector3f thumb = OvrFromXr(
+                    leftJoints[XR_HAND_JOINT_THUMB_TIP_EXT].pose.position);
+                const OVR::Vector3f index = OvrFromXr(
+                    leftJoints[XR_HAND_JOINT_INDEX_TIP_EXT].pose.position);
+                const float pinchDistance = (thumb - index).Length();
+                if (!leftPinchHeld && pinchDistance < 0.020f) {
+                    uiMode = 1 - uiMode;
+                    leftPinchHeld = true;
+                    clickwheel.Reset();
+                } else if (pinchDistance > 0.035f) {
+                    leftPinchHeld = false;
+                }
+            } else {
+                leftPinchHeld = false;
+            }
+        }
+
         if (rightHandTracker != XR_NULL_HANDLE) {
             XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
             XrHandJointLocationsEXT handLocations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
@@ -1272,25 +1311,55 @@ int main() {
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
-            const int rotationDelta = dialInput.rotationSteps - previousRotationSteps;
-            if (rotationDelta != 0) {
-                uiFocus = (uiFocus + rotationDelta % 15 + 15) % 15;
+            if (uiMode == 0) {
+                const int rotationDelta = dialInput.rotationSteps - previousRotationSteps;
+                if (rotationDelta != 0) {
+                    uiFocus = (uiFocus + rotationDelta % 15 + 15) % 15;
+                    previousRotationSteps = dialInput.rotationSteps;
+                }
+            } else {
                 previousRotationSteps = dialInput.rotationSteps;
+                if (dialInput.placed) {
+                    const float wheelRadius = std::max(dialInput.radius, 0.070f);
+                    clickwheel.Update(handLocations, dialInput.pose, wheelRadius,
+                                      frameState.predictedDisplayTime);
+                    if (clickwheel.scrollSteps != 0)
+                        uiFocus = (uiFocus + clickwheel.scrollSteps % 15 + 15) % 15;
+                    const int col = uiFocus % 5, row = uiFocus / 5;
+                    switch (clickwheel.tap) {
+                        case WheelZone::Up: uiFocus = std::max(0, row - 1) * 5 + col; break;
+                        case WheelZone::Down: uiFocus = std::min(2, row + 1) * 5 + col; break;
+                        case WheelZone::Left: uiFocus = row * 5 + std::max(0, col - 1); break;
+                        case WheelZone::Right: uiFocus = row * 5 + std::min(4, col + 1); break;
+                        case WheelZone::Center:
+                            uiSelected = uiFocus;
+                            ++uiClicks;
+                            break;
+                        default: break;
+                    }
+                } else {
+                    clickwheel.Reset();
+                }
             }
             app.appRenderer.scene.SetUiFocus(uiFocus);
+            app.appRenderer.scene.SetUiMode(uiMode);
+            app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
-            app.appRenderer.scene.DialRadius = dialInput.radius;
-            const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
-            app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
-                OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
-            if (dialInput.touching) {
-                app.appRenderer.scene.dial.Pose.Translation +=
-                    dialInput.pose.Rotation.Rotate(OVR::Vector3f(
-                        dialInput.displacementX, 0, dialInput.displacementForward));
-                if (dialInput.pressing) {
-                    app.appRenderer.scene.dial.Pose.Translation -=
-                        dialInput.pose.Rotation.Rotate(OVR::Vector3f(0, 0.01f, 0));
+            app.appRenderer.scene.DialRadius =
+                uiMode == 1 ? std::max(dialInput.radius, 0.070f) : dialInput.radius;
+            if (uiMode == 0) {
+                const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
+                app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
+                    OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
+                if (dialInput.touching) {
+                    app.appRenderer.scene.dial.Pose.Translation +=
+                        dialInput.pose.Rotation.Rotate(OVR::Vector3f(
+                            dialInput.displacementX, 0, dialInput.displacementForward));
+                    if (dialInput.pressing) {
+                        app.appRenderer.scene.dial.Pose.Translation -=
+                            dialInput.pose.Rotation.Rotate(OVR::Vector3f(0, 0.01f, 0));
+                    }
                 }
             }
             handMesh.Update(handLocations);
@@ -1312,16 +1381,29 @@ int main() {
         app.appRenderer.scene.DebugPose.Translation +=
             app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, -0.50f, -0.85f));
         char debugText[256];
-        snprintf(debugText, sizeof(debugText),
-            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nCONTACT %d/5  ROTATE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTURN %.1fDEG  STEPS %d",
-            dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
-            dialInput.straightFingers,
-            handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
-            dialInput.fingersInDial, dialInput.rotating ? "YES" : "NO",
-            dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
-            int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
-            dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",
-            dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
+        if (uiMode == 0) {
+            snprintf(debugText, sizeof(debugText),
+                "VIRTUAL COMAND / DIAL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nCONTACT %d/5  ROTATE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTURN %.1fDEG  STEPS %d",
+                dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
+                dialInput.straightFingers,
+                handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
+                dialInput.fingersInDial, dialInput.rotating ? "YES" : "NO",
+                dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
+                int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
+                dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",
+                dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
+        } else {
+            snprintf(debugText, sizeof(debugText),
+                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON WHEEL %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nWHEEL %s\nLAST TAP %s  CLICKS %d\nSWIPE %+d  FOCUS %02d",
+                dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
+                dialInput.straightFingers,
+                handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
+                clickwheel.contact ? "YES" : "NO",
+                dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
+                int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
+                WheelZoneName(clickwheel.lastTap), clickwheel.clicks,
+                clickwheel.scrollSteps, uiFocus + 1);
+        }
         app.appRenderer.scene.SetDebugText(debugText);
 
         XrViewState viewState = {XR_TYPE_VIEW_STATE};
@@ -1585,6 +1667,7 @@ int main() {
         OXR(xrDestroySpace(app.StageSpace));
     }
     if (rightHandTracker != XR_NULL_HANDLE) OXR(xrDestroyHandTrackerEXT(rightHandTracker));
+    if (leftHandTracker != XR_NULL_HANDLE) OXR(xrDestroyHandTrackerEXT(leftHandTracker));
     OXR(xrDestroySession(app.Session));
 
     app.egl.DestroyContext();

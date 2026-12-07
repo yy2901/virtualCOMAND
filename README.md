@@ -17,6 +17,12 @@ Open **Virtual COMAND Native** from Unknown Sources and put controllers down. Th
 
 A head-facing dummy UI shows a 5-column, 3-row grid. Focus starts on its center cell. When at least two fingertip spheres touch the dial, the distance-weighted angular movement of all continuously touching fingertips around the dial's vertical axis drives selection. Clockwise motion moves focus to the next cell and counterclockwise motion to the previous cell, wrapping at the ends. Each 18 degrees of tracked rotation is one step. Contact changes retain the input baseline when two or more fingertips remain in contact. Tilt navigation is temporarily disconnected while its gesture is being revised. The dial's forward direction is set by the middle finger's proximal-to-tip axis when the dial is placed.
 
+## Clickwheel POC
+
+The grid now has **DIAL** and **CLICKWHEEL** tabs. Pinch the left thumb and index finger once to switch tabs. Both modes use the same right-hand placement: spread all five right-hand fingers and hold for one second. The middle finger points toward the Clickwheel **UP** button. The Clickwheel uses a larger 14 cm minimum diameter, while the original dial keeps its measured size.
+
+In the Clickwheel tab, lower the right index fingertip onto **UP**, **DOWN**, **LEFT**, or **RIGHT** to move focus by one grid cell. Tap **OK** in the center to mark the focused cell as selected. Slide the index fingertip around the outer ring to step forward or backward through the cells; each 20 degrees of circular motion is one step. The debug panel shows wheel contact, the last tap, click count, and scroll events. Lift the finger before another directional or center tap.
+
 The dial is a 16 mm thick cylinder with a smoothly rounded edge and a lightweight procedural rough-metal shader. Hand geometry renders as a white rim. Live camera reflections were removed because they caused visible lag; the APK does not request headset camera access.
 
 The current prototype uses an opaque dark XR background. The displayed hand mesh follows the raw tracked joints without fingertip snapping. Contact testing uses the OpenXR fingertip joint radius against the rendered dial's 16 mm body, including its rounded edge. The debug panel shows the number of touching fingertips and the accumulated rotation degrees and steps.

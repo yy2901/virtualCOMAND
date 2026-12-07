@@ -38,6 +38,7 @@ struct Geometry {
     void CreateStage();
     void CreateBox();
     void CreateCylinder();
+    void CreateWheelQuad();
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
     void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
                         const std::vector<OVR::Vector3f>& normals);
@@ -116,6 +117,8 @@ struct Scene {
     void SetClearColor(const float* c);
     void SetDebugText(const char* text);
     void SetUiFocus(int focus);
+    void SetUiMode(int mode);
+    void SetUiSelection(int selected, int clicks);
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
     void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
                         const std::vector<OVR::Vector3f>& normals, bool visible);
@@ -138,12 +141,17 @@ struct Scene {
     Program CircleProgram;
     Program DebugProgram;
     Geometry DebugQuad;
+    Geometry WheelQuad;
     GLuint DebugTexture;
     GLuint UiTexture;
+    GLuint WheelTexture;
     char DebugText[256];
     bool DebugDirty;
     bool UiDirty;
     int UiFocus;
+    int UiMode;
+    int UiSelected;
+    int UiClicks;
     OVR::Posef DebugPose;
     OVR::Posef UiPose;
     float ClearColor[4];
