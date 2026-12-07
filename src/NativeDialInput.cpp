@@ -260,11 +260,15 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
     pressing = lastPressTime != 0 && time - lastPressTime < 180000000;
     const float x = move.Dot(right), y = move.Dot(front);
     const float planar = std::hypot(x, y);
-    displacementX = std::clamp(x, -0.06f, 0.06f);
-    displacementForward = std::clamp(y, -0.06f, 0.06f);
     if (planar >= 0.025f) tilt = std::fabs(x) > std::fabs(y)
         ? (x > 0 ? 1 : -1) : (y > 0 ? 2 : -2);
     else if (planar < 0.015f) tilt = 0;
+    // Quantize movement to the dominant axis: no diagonal dial positions.
+    displacementX = displacementForward = 0.0f;
+    if (tilt == 1) displacementX = std::clamp(x, 0.0f, 0.06f);
+    else if (tilt == -1) displacementX = std::clamp(x, -0.06f, 0.0f);
+    else if (tilt == 2) displacementForward = std::clamp(y, 0.0f, 0.06f);
+    else if (tilt == -2) displacementForward = std::clamp(y, -0.06f, 0.0f);
     const float angle = SignedAngle(contactHeading, heading, up);
     accumulatedAngle += DeltaAngle(lastAngle, angle);
     lastAngle = angle;

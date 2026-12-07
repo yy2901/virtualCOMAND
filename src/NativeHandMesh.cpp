@@ -84,27 +84,23 @@ void NativeHandMesh::Update(const XrHandJointLocationsEXT& joints,
              XR_HAND_JOINT_RING_TIP_EXT},
             {XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT, XR_HAND_JOINT_LITTLE_DISTAL_EXT,
              XR_HAND_JOINT_LITTLE_TIP_EXT}};
-        for (const auto& finger : fingerJoints) {
+        for (int fingerIndex = 0; fingerIndex < 5; ++fingerIndex) {
+            const auto& finger = fingerJoints[fingerIndex];
             const OVR::Vector3f tip = dialInverse.Transform(
                 visualPoses[finger[2]].Translation);
             const float radial = std::hypot(tip.x, tip.z);
-            // Keep a fingertip that crosses the dial volume on its upper rim.
-            // The wider lower bound catches a tip that passes through the surface
-            // between tracked frames, while distant hands remain untouched.
+            // Bind thumb, index, middle, ring, and little to five stable slots
+            // clockwise around the rim. Middle is aligned with dial forward.
             if (radial >= dialRadius - 0.001f || tip.y > 0.012f || tip.y < -0.10f) {
                 continue;
             }
-            OVR::Vector3f direction(tip.x, 0, tip.z);
-            if (radial < 0.002f) {
-                const OVR::Vector3f proximal = dialInverse.Transform(
-                    visualPoses[finger[0]].Translation);
-                direction = OVR::Vector3f(proximal.x, 0, proximal.z);
-            }
-            if (direction.LengthSq() < 1e-8f) direction = OVR::Vector3f(1, 0, 0);
-            direction = direction.Normalized();
+            constexpr float pi = 3.14159265359f;
+            const float angle = (-144.0f + 72.0f * fingerIndex) * pi / 180.0f;
+            const float slotX = std::sin(angle);
+            const float slotZ = std::cos(angle);
             const OVR::Vector3f target = dialMatrix.Transform(
-                OVR::Vector3f(direction.x * (dialRadius + 0.002f),
-                              0.010f, direction.z * (dialRadius + 0.002f)));
+                OVR::Vector3f(slotX * (dialRadius + 0.002f),
+                              0.010f, slotZ * (dialRadius + 0.002f)));
             const OVR::Vector3f delta = target - visualPoses[finger[2]].Translation;
             visualPoses[finger[0]].Translation += delta * 0.20f;
             visualPoses[finger[1]].Translation += delta * 0.55f;
