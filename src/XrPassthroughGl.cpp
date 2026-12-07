@@ -409,8 +409,8 @@ void Geometry::CreateCylinder() {
 void Geometry::CreateWheelQuad() {
     struct Vertex { float position[3]; float uv[2]; };
     const Vertex vertices[4] = {
-        {{-1, 0.009f, 1}, {0, 0}}, {{1, 0.009f, 1}, {1, 0}},
-        {{-1, 0.009f, -1}, {0, 1}}, {{1, 0.009f, -1}, {1, 1}}};
+        {{-1, 0, 1}, {0, 0}}, {{1, 0, 1}, {1, 0}},
+        {{-1, 0, -1}, {0, 1}}, {{1, 0, -1}, {1, 1}}};
     const uint16_t indices[6] = {0, 2, 1, 1, 2, 3};
     VertexCount = 4;
     IndexCount = 6;
@@ -1585,7 +1585,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glDisable(GL_CULL_FACE));
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-        if (scene.dial.Active) {
+        if (scene.dial.Active && scene.UiMode == 0) {
             Matrix4f model = Matrix4f(scene.dial.Pose) *
                 Matrix4f::Scaling(scene.DialRadius, 0.008f, scene.DialRadius);
             glUniformMatrix4fv(

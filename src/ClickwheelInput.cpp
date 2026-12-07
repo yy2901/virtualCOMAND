@@ -38,7 +38,7 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
     const OVR::Vector3f local = OVR::Matrix4f(pose).Inverted().Transform(
         OvrFromXr(hand.jointLocations[tip].pose.position));
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
-    const float surfaceY = 0.008f + tipRadius;
+    const float surfaceY = tipRadius;
     const float radial = std::hypot(local.x, local.z);
     const WheelZone zone = WheelZoneAt(local.x, local.z, radius);
     if (local.y > surfaceY + 0.010f) armed = true;

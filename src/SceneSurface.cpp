@@ -29,8 +29,11 @@ void SceneSurface::RequestQuery(XrTime time) {
     if (!available || querying || !planes.empty() ||
         (lastQueryTime != 0 && time - lastQueryTime < 5000000000LL)) return;
     lastQueryTime = time;
+    XrSpaceStorageLocationFilterInfoFB storage{
+        XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB, nullptr,
+        XR_SPACE_STORAGE_LOCATION_LOCAL_FB};
     XrSpaceComponentFilterInfoFB bounded{
-        XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB, nullptr,
+        XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB, &storage,
         XR_SPACE_COMPONENT_TYPE_BOUNDED_2D_FB};
     XrSpaceQueryInfoFB query{
         XR_TYPE_SPACE_QUERY_INFO_FB, nullptr, XR_SPACE_QUERY_ACTION_LOAD_FB,
@@ -138,7 +141,7 @@ bool SceneSurface::Fit(XrSpace baseSpace, XrTime time,
         const OVR::Vector3f surface = OVR::Matrix4f(anchor).Transform(
             OVR::Vector3f(local.x, local.y, 0));
         fittedPose = OVR::Posef(OVR::Quatf::LookRotation(forward, normal),
-                                surface + normal * 0.011f);
+                                surface + normal * 0.003f);
         bestScore = score;
         bestPlane = plane.space;
         found = true;

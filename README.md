@@ -25,7 +25,7 @@ In the Clickwheel tab, lower the right index fingertip onto **UP**, **DOWN**, **
 
 ### Surface placement
 
-The Clickwheel uses the same five-finger, one-second hand placement. If Quest Space Setup has captured a nearby horizontal surface, the app projects that hand placement onto the closest Scene plane large enough for the wheel, leaves 3 mm of clearance below the wheel, and projects the middle finger's direction onto the surface as **UP**. The plane must be within 35 cm of the hand placement. The debug panel reports `SURFACE FITTED` and the number of discovered planes. If no suitable plane or Scene permission is available, it reports `SURFACE PALM` and keeps the hand placement.
+The Clickwheel uses the same five-finger, one-second hand placement. It renders as a flat surface with no cylinder body. If Quest Space Setup has captured a nearby horizontal surface, the app projects that hand placement onto the closest Scene plane large enough for the wheel, leaves 3 mm of clearance below the wheel, and projects the middle finger's direction onto the surface as **UP**. The plane must be within 35 cm of the hand placement. The debug panel reports `SURFACE FITTED` and the number of discovered planes. If no suitable plane or Scene permission is available, it reports `SURFACE PALM` and keeps the hand placement.
 
 On the headset, grant the app's spatial data permission when prompted. A captured room from **Space Setup** is required for Scene planes. The prototype still uses the opaque XR background, so the physical surface is not shown; the `SURFACE` line is the current alignment diagnostic.
 
