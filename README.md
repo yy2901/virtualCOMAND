@@ -23,6 +23,12 @@ The grid now has **DIAL** and **CLICKWHEEL** tabs. Pinch the left thumb and inde
 
 In the Clickwheel tab, lower the right index fingertip onto **UP**, **DOWN**, **LEFT**, or **RIGHT** to move focus by one grid cell. Tap **OK** in the center to mark the focused cell as selected. Slide the index fingertip around the outer ring to step forward or backward through the cells; each 20 degrees of circular motion is one step. The debug panel shows wheel contact, the last tap, click count, and scroll events. Lift the finger before another directional or center tap.
 
+### Surface placement
+
+The Clickwheel uses the same five-finger, one-second hand placement. If Quest Space Setup has captured a nearby horizontal surface, the app projects that hand placement onto the closest Scene plane large enough for the wheel, leaves 3 mm of clearance below the wheel, and projects the middle finger's direction onto the surface as **UP**. The plane must be within 35 cm of the hand placement. The debug panel reports `SURFACE FITTED` and the number of discovered planes. If no suitable plane or Scene permission is available, it reports `SURFACE PALM` and keeps the hand placement.
+
+On the headset, grant the app's spatial data permission when prompted. A captured room from **Space Setup** is required for Scene planes. The prototype still uses the opaque XR background, so the physical surface is not shown; the `SURFACE` line is the current alignment diagnostic.
+
 The dial is a 16 mm thick cylinder with a smoothly rounded edge and a lightweight procedural rough-metal shader. Hand geometry renders as a white rim. Live camera reflections were removed because they caused visible lag; the APK does not request headset camera access.
 
 The current prototype uses an opaque dark XR background. The displayed hand mesh follows the raw tracked joints without fingertip snapping. Contact testing uses the OpenXR fingertip joint radius against the rendered dial's 16 mm body, including its rounded edge. The debug panel shows the number of touching fingertips and the accumulated rotation degrees and steps.

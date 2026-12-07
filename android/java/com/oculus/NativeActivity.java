@@ -19,4 +19,15 @@
 // Copyright (c) Facebook Technologies, LLC and its affiliates. All Rights reserved.
 package com.oculus;
 
-public class NativeActivity extends android.app.NativeActivity {}
+public class NativeActivity extends android.app.NativeActivity {
+    private static final String SCENE_PERMISSION = "com.oculus.permission.USE_SCENE";
+
+    @Override
+    protected void onCreate(android.os.Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (checkSelfPermission(SCENE_PERMISSION) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {SCENE_PERMISSION}, 1);
+        }
+    }
+}

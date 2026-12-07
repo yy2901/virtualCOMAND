@@ -54,8 +54,11 @@ Authors   :
 #include "NativeDialInput.h"
 #include "NativeHandMesh.h"
 #include "ClickwheelInput.h"
+#include "SceneSurface.h"
 
 using namespace OVR;
+
+static SceneSurface* gSceneSurface = nullptr;
 
 #if !defined(EGL_OPENGL_ES3_BIT_KHR)
 #define EGL_OPENGL_ES3_BIT_KHR 0x0040
@@ -475,6 +478,8 @@ void App::HandleXrEvents() {
             break;
         }
 
+        if (gSceneSurface) gSceneSurface->HandleEvent(baseEventHeader);
+
         switch (baseEventHeader->type) {
             case XR_TYPE_EVENT_DATA_EVENTS_LOST:
                 ALOGV("xrPollEvent: received XR_TYPE_EVENT_DATA_EVENTS_LOST event");
@@ -693,6 +698,8 @@ int main() {
     std::vector<const char*> enabledExtensions(
         requiredExtensionNames, requiredExtensionNames + numRequiredExtensions);
     bool supportsHandMesh = false;
+    bool hasSceneEntity = false, hasSceneQuery = false;
+    bool hasSceneBounds = false, hasSceneStorage = false;
 
     // Check the list of required extensions against what is supported by the runtime.
     {
@@ -709,6 +716,14 @@ int main() {
             ALOGV("Extension #%d = '%s'.", i, extensionProperties[i].extensionName);
             if (!strcmp(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME,
                         extensionProperties[i].extensionName)) supportsHandMesh = true;
+            if (!strcmp(XR_FB_SPATIAL_ENTITY_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) hasSceneEntity = true;
+            if (!strcmp(XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) hasSceneQuery = true;
+            if (!strcmp(XR_FB_SCENE_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) hasSceneBounds = true;
+            if (!strcmp(XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) hasSceneStorage = true;
         }
 
         for (uint32_t i = 0; i < numRequiredExtensions; i++) {
@@ -727,6 +742,14 @@ int main() {
         }
     }
     if (supportsHandMesh) enabledExtensions.push_back(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME);
+    const bool supportsScene = hasSceneEntity && hasSceneQuery &&
+                               hasSceneBounds && hasSceneStorage;
+    if (supportsScene) {
+        enabledExtensions.push_back(XR_FB_SPATIAL_ENTITY_EXTENSION_NAME);
+        enabledExtensions.push_back(XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME);
+        enabledExtensions.push_back(XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
+        enabledExtensions.push_back(XR_FB_SCENE_EXTENSION_NAME);
+    }
 
     // Create the OpenXR instance.
     XrApplicationInfo appInfo = {};
@@ -896,6 +919,9 @@ int main() {
         ALOGE("Failed to create XR session: %d.", initResult);
         exit(1);
     }
+    SceneSurface sceneSurface;
+    if (supportsScene) sceneSurface.Initialize(app.Instance, app.Session);
+    gSceneSurface = &sceneSurface;
 
     XrHandTrackerEXT rightHandTracker = XR_NULL_HANDLE;
     XrHandTrackerCreateInfoEXT handCreateInfo{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
@@ -1269,6 +1295,7 @@ int main() {
         // The better the prediction, the less black will be pulled in at the edges.
         XrFrameBeginInfo beginFrameDesc = {XR_TYPE_FRAME_BEGIN_INFO};
         OXR(xrBeginFrame(app.Session, &beginFrameDesc));
+        if (sceneSurface.Available()) sceneSurface.RequestQuery(frameState.predictedDisplayTime);
 
         if (leftHandTracker != XR_NULL_HANDLE) {
             XrHandJointLocationEXT leftJoints[XR_HAND_JOINT_COUNT_EXT]{};
@@ -1300,6 +1327,7 @@ int main() {
             }
         }
 
+        bool surfaceAttached = false;
         if (rightHandTracker != XR_NULL_HANDLE) {
             XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
             XrHandJointLocationsEXT handLocations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
@@ -1311,6 +1339,11 @@ int main() {
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
+            const float wheelRadius = std::max(dialInput.radius, 0.070f);
+            OVR::Posef wheelPose = dialInput.pose;
+            surfaceAttached = uiMode == 1 && dialInput.placed &&
+                sceneSurface.Fit(app.LocalSpace, frameState.predictedDisplayTime,
+                                 dialInput.pose, wheelRadius, wheelPose);
             if (uiMode == 0) {
                 const int rotationDelta = dialInput.rotationSteps - previousRotationSteps;
                 if (rotationDelta != 0) {
@@ -1320,8 +1353,7 @@ int main() {
             } else {
                 previousRotationSteps = dialInput.rotationSteps;
                 if (dialInput.placed) {
-                    const float wheelRadius = std::max(dialInput.radius, 0.070f);
-                    clickwheel.Update(handLocations, dialInput.pose, wheelRadius,
+                    clickwheel.Update(handLocations, wheelPose, wheelRadius,
                                       frameState.predictedDisplayTime);
                     if (clickwheel.scrollSteps != 0)
                         uiFocus = (uiFocus + clickwheel.scrollSteps % 15 + 15) % 15;
@@ -1347,7 +1379,8 @@ int main() {
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
             app.appRenderer.scene.DialRadius =
-                uiMode == 1 ? std::max(dialInput.radius, 0.070f) : dialInput.radius;
+                uiMode == 1 ? wheelRadius : dialInput.radius;
+            if (uiMode == 1) app.appRenderer.scene.dial.Pose = wheelPose;
             if (uiMode == 0) {
                 const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
                 app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
@@ -1394,13 +1427,14 @@ int main() {
                 dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
         } else {
             snprintf(debugText, sizeof(debugText),
-                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON WHEEL %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nWHEEL %s\nLAST TAP %s  CLICKS %d\nSWIPE %+d  FOCUS %02d",
+                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON WHEEL %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nSURFACE %s  PLANES %d\nLAST TAP %s  CLICKS %d\nSWIPE %+d  FOCUS %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
                 dialInput.straightFingers,
                 handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
                 clickwheel.contact ? "YES" : "NO",
                 dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
-                int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
+                int(dialInput.holdProgress * 100),
+                surfaceAttached ? "FITTED" : "PALM", sceneSurface.PlaneCount(),
                 WheelZoneName(clickwheel.lastTap), clickwheel.clicks,
                 clickwheel.scrollSteps, uiFocus + 1);
         }
@@ -1668,6 +1702,8 @@ int main() {
     }
     if (rightHandTracker != XR_NULL_HANDLE) OXR(xrDestroyHandTrackerEXT(rightHandTracker));
     if (leftHandTracker != XR_NULL_HANDLE) OXR(xrDestroyHandTrackerEXT(leftHandTracker));
+    gSceneSurface = nullptr;
+    sceneSurface.Shutdown();
     OXR(xrDestroySession(app.Session));
 
     app.egl.DestroyContext();
