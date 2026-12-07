@@ -54,6 +54,7 @@ Authors   :
 #include "NativeDialInput.h"
 #include "NativeHandMesh.h"
 #include "ClickwheelInput.h"
+#include "TouchpadInput.h"
 #include "SceneSurface.h"
 
 using namespace OVR;
@@ -934,6 +935,7 @@ int main() {
     NativeDialInput dialInput;
     NativeHandMesh handMesh;
     ClickwheelInput clickwheel;
+    TouchpadInput touchpad;
     int uiFocus = 7;
     int uiMode = 0;
     int uiSelected = -1;
@@ -1316,9 +1318,10 @@ int main() {
                     leftJoints[XR_HAND_JOINT_INDEX_TIP_EXT].pose.position);
                 const float pinchDistance = (thumb - index).Length();
                 if (!leftPinchHeld && pinchDistance < 0.020f) {
-                    uiMode = 1 - uiMode;
+                    uiMode = (uiMode + 1) % 3;
                     leftPinchHeld = true;
                     clickwheel.Reset();
+                    touchpad.Reset();
                 } else if (pinchDistance > 0.035f) {
                     leftPinchHeld = false;
                 }
@@ -1341,7 +1344,7 @@ int main() {
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
             const float wheelRadius = std::max(dialInput.radius, 0.070f);
             OVR::Posef wheelPose = dialInput.pose;
-            surfaceAttached = uiMode == 1 && dialInput.placed &&
+            surfaceAttached = uiMode != 0 && dialInput.placed &&
                 sceneSurface.Fit(app.LocalSpace, frameState.predictedDisplayTime,
                                  dialInput.pose, wheelRadius, wheelPose);
             if (uiMode == 0) {
@@ -1350,7 +1353,7 @@ int main() {
                     uiFocus = (uiFocus + rotationDelta % 15 + 15) % 15;
                     previousRotationSteps = dialInput.rotationSteps;
                 }
-            } else {
+            } else if (uiMode == 1) {
                 previousRotationSteps = dialInput.rotationSteps;
                 if (dialInput.placed) {
                     clickwheel.Update(handLocations, wheelPose, wheelRadius,
@@ -1372,6 +1375,23 @@ int main() {
                 } else {
                     clickwheel.Reset();
                 }
+            } else {
+                previousRotationSteps = dialInput.rotationSteps;
+                if (dialInput.placed) {
+                    touchpad.Update(handLocations, wheelPose, wheelRadius,
+                                    frameState.predictedDisplayTime);
+                    const int col = uiFocus % 5, row = uiFocus / 5;
+                    if (touchpad.horizontalSteps != 0)
+                        uiFocus = row * 5 + std::clamp(col + touchpad.horizontalSteps, 0, 4);
+                    if (touchpad.verticalSteps != 0)
+                        uiFocus = std::clamp(row - touchpad.verticalSteps, 0, 2) * 5 + col;
+                    if (touchpad.tapped) {
+                        uiSelected = uiFocus;
+                        ++uiClicks;
+                    }
+                } else {
+                    touchpad.Reset();
+                }
             }
             app.appRenderer.scene.SetUiFocus(uiFocus);
             app.appRenderer.scene.SetUiMode(uiMode);
@@ -1379,8 +1399,8 @@ int main() {
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
             app.appRenderer.scene.DialRadius =
-                uiMode == 1 ? wheelRadius : dialInput.radius;
-            if (uiMode == 1) app.appRenderer.scene.dial.Pose = wheelPose;
+                uiMode != 0 ? wheelRadius : dialInput.radius;
+            if (uiMode != 0) app.appRenderer.scene.dial.Pose = wheelPose;
             if (uiMode == 0) {
                 const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
                 app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
@@ -1425,7 +1445,7 @@ int main() {
                 int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
                 dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",
                 dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
-        } else {
+        } else if (uiMode == 1) {
             snprintf(debugText, sizeof(debugText),
                 "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON WHEEL %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nSURFACE %s  PLANES %d\nLAST TAP %s  CLICKS %d\nSWIPE %+d  FOCUS %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
@@ -1437,6 +1457,18 @@ int main() {
                 surfaceAttached ? "FITTED" : "PALM", sceneSurface.PlaneCount(),
                 WheelZoneName(clickwheel.lastTap), clickwheel.clicks,
                 clickwheel.scrollSteps, uiFocus + 1);
+        } else {
+            snprintf(debugText, sizeof(debugText),
+                "VIRTUAL COMAND / TOUCHPAD\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON PAD %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nSURFACE %s  PLANES %d\nSWIPE H %+d  V %+d\nTAPS %d  FOCUS %02d",
+                dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
+                dialInput.straightFingers,
+                handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
+                touchpad.contact ? "YES" : "NO",
+                dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
+                int(dialInput.holdProgress * 100),
+                surfaceAttached ? "FITTED" : "PALM", sceneSurface.PlaneCount(),
+                touchpad.horizontalSteps, touchpad.verticalSteps,
+                touchpad.taps, uiFocus + 1);
         }
         app.appRenderer.scene.SetDebugText(debugText);
 

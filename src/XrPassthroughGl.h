@@ -145,6 +145,7 @@ struct Scene {
     GLuint DebugTexture;
     GLuint UiTexture;
     GLuint WheelTexture;
+    GLuint TouchpadTexture;
     char DebugText[256];
     bool DebugDirty;
     bool UiDirty;

@@ -1100,6 +1100,7 @@ void Scene::Clear() {
     DebugTexture = 0;
     UiTexture = 0;
     WheelTexture = 0;
+    TouchpadTexture = 0;
     DebugText[0] = 0;
     DebugDirty = true;
     UiDirty = true;
@@ -1314,6 +1315,31 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
+    std::vector<uint8_t> padPixels(256 * 256 * 4, 0);
+    for (int y = 0; y < 256; ++y) {
+        for (int x = 0; x < 256; ++x) {
+            const int edge = std::min({x, y, 255 - x, 255 - y});
+            if (edge < 14 || (x < 25 && y < 25) ||
+                (x > 230 && y < 25) || (x < 25 && y > 230) ||
+                (x > 230 && y > 230)) continue;
+            const bool rim = edge < 20;
+            const bool guide = std::abs(x - 128) < 2 || std::abs(y - 128) < 2;
+            const int i = (y * 256 + x) * 4;
+            padPixels[i] = rim ? 100 : guide ? 54 : 21;
+            padPixels[i + 1] = rim ? 225 : guide ? 130 : 48;
+            padPixels[i + 2] = rim ? 219 : guide ? 148 : 65;
+            padPixels[i + 3] = rim ? 250 : guide ? 205 : 238;
+        }
+    }
+    GL(glGenTextures(1, &TouchpadTexture));
+    GL(glBindTexture(GL_TEXTURE_2D, TouchpadTexture));
+    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0,
+                    GL_RGBA, GL_UNSIGNED_BYTE, padPixels.data()));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    GL(glBindTexture(GL_TEXTURE_2D, 0));
     DebugDirty = true;
     UiDirty = true;
 
@@ -1345,6 +1371,7 @@ void Scene::Destroy() {
     GL(glDeleteTextures(1, &DebugTexture));
     GL(glDeleteTextures(1, &UiTexture));
     GL(glDeleteTextures(1, &WheelTexture));
+    GL(glDeleteTextures(1, &TouchpadTexture));
     CreatedScene = false;
 }
 
@@ -1454,12 +1481,15 @@ static void UploadUiTexture(Scene& scene) {
     rect(0, 0, width, height, 9, 20, 30, 240);
     rect(0, 0, width, 4, 69, 222, 207, 255);
     label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
-    rect(338, 12, 426, 42, scene.UiMode == 0 ? 45 : 23,
+    rect(324, 12, 406, 42, scene.UiMode == 0 ? 45 : 23,
          scene.UiMode == 0 ? 168 : 57, scene.UiMode == 0 ? 167 : 73, 255);
-    rect(438, 12, 626, 42, scene.UiMode == 1 ? 45 : 23,
+    rect(416, 12, 530, 42, scene.UiMode == 1 ? 45 : 23,
          scene.UiMode == 1 ? 168 : 57, scene.UiMode == 1 ? 167 : 73, 255);
-    label(346, 18, "DIAL", 2, 231, 250, 247);
-    label(444, 18, "CLICKWHEEL", 2, 231, 250, 247);
+    rect(540, 12, 630, 42, scene.UiMode == 2 ? 45 : 23,
+         scene.UiMode == 2 ? 168 : 57, scene.UiMode == 2 ? 167 : 73, 255);
+    label(332, 18, "DIAL", 1, 231, 250, 247);
+    label(422, 18, "WHEEL", 1, 231, 250, 247);
+    label(548, 18, "PAD", 1, 231, 250, 247);
     char focusText[32];
     std::snprintf(focusText, sizeof(focusText), "FOCUS %02d / 15", scene.UiFocus + 1);
     label(34, 51, focusText, 2, 94, 228, 210);
@@ -1491,7 +1521,8 @@ static void UploadUiTexture(Scene& scene) {
     }
     label(34, 379, scene.UiMode == 0
           ? "DIAL: TWO FINGERS TO TURN / LEFT PINCH: TAB"
-          : "WHEEL: TAP OR SWIPE / LEFT PINCH: TAB",
+          : scene.UiMode == 1 ? "WHEEL: TAP OR SWIPE / LEFT PINCH: TAB"
+                              : "PAD: SWIPE TO MOVE / TAP TO SELECT / LEFT PINCH: TAB",
           1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
     GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
@@ -1596,7 +1627,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glUseProgram(0));
     }
     {
-        if (scene.UiMode == 1 && scene.dial.Active) {
+        if (scene.UiMode != 0 && scene.dial.Active) {
             auto& prg = scene.DebugProgram;
             GL(glUseProgram(prg.Program));
             GL(glBindVertexArray(scene.WheelQuad.VertexArrayObject));
@@ -1607,7 +1638,8 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &model.M[0][0]));
             GL(glActiveTexture(GL_TEXTURE0));
-            GL(glBindTexture(GL_TEXTURE_2D, scene.WheelTexture));
+            GL(glBindTexture(GL_TEXTURE_2D,
+                scene.UiMode == 1 ? scene.WheelTexture : scene.TouchpadTexture));
             GL(glDepthMask(GL_FALSE));
             GL(glEnable(GL_DEPTH_TEST));
             GL(glEnable(GL_BLEND));

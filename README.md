@@ -19,9 +19,11 @@ A head-facing dummy UI shows a 5-column, 3-row grid. Focus starts on its center 
 
 ## Clickwheel POC
 
-The grid now has **DIAL** and **CLICKWHEEL** tabs. Pinch the left thumb and index finger once to switch tabs. Both modes use the same right-hand placement: spread all five right-hand fingers and hold for one second. The middle finger points toward the Clickwheel **UP** button. The Clickwheel uses a larger 14 cm minimum diameter, while the original dial keeps its measured size.
+The grid has **DIAL**, **CLICKWHEEL**, and **TOUCHPAD** tabs. Pinch the left thumb and index finger once to cycle tabs. All modes use the same right-hand placement: spread all five right-hand fingers and hold for one second. The middle finger points toward the Clickwheel **UP** button and Touchpad's top edge. The flat controls use a larger 14 cm minimum diameter, while the original dial keeps its measured size.
 
 In the Clickwheel tab, lower the right index fingertip onto **UP**, **DOWN**, **LEFT**, or **RIGHT** to move focus by one grid cell. Tap **OK** in the center to mark the focused cell as selected. Slide the index fingertip around the outer ring to step forward or backward through the cells; each 20 degrees of circular motion is one step. The debug panel shows wheel contact, the last tap, click count, and scroll events. Lift the finger before another directional or center tap.
+
+In the Touchpad tab, touch the flat square with the right index fingertip and slide roughly left, right, up, or down. Each 20 mm of movement along the dominant direction moves focus by one grid cell, clamped at the grid edge. A short tap with less than 10 mm of motion selects the focused cell when the finger lifts. The debug panel shows contact, swipe steps, tap count, and focus.
 
 ### Surface placement
 
