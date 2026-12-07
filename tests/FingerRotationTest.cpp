@@ -24,8 +24,8 @@ int main() {
         points[1] = {0.015f + 0.02f * c, 0.01f - 0.02f * s};
         return rotation.Update(0b00011, points);
     };
-    assert(turn(9.0f).steps == 0);
-    assert(turn(18.0f).steps == 1);
+    assert(turn(-9.0f).steps == 0);
+    assert(turn(-18.0f).steps == 1);
 
     // Changing the set of contacting fingers starts a fresh baseline.
     points[2] = {0.0f, 0.025f};
@@ -36,7 +36,7 @@ int main() {
     points[0] = {-0.02f, 0.0f};
     points[1] = {0.02f, 0.0f};
     rotation.Update(0b00011, points);
-    points[0] = {-0.02f * std::cos(0.1570796f), -0.02f * std::sin(0.1570796f)};
-    points[1] = {0.02f * std::cos(0.1570796f), 0.02f * std::sin(0.1570796f)};
+    points[0] = {-0.02f * std::cos(0.1570796f), 0.02f * std::sin(0.1570796f)};
+    points[1] = {0.02f * std::cos(0.1570796f), -0.02f * std::sin(0.1570796f)};
     assert(rotation.Update(0b00011, points).degrees < 0.0f);
 }

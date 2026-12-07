@@ -40,7 +40,8 @@ struct FingerRotation {
                 const float oz = previous[i].z - oldCenter.z;
                 const float nx = current[i].x - newCenter.x;
                 const float nz = current[i].z - newCenter.z;
-                cross += oz * nx - ox * nz;
+                // In the dial's view convention, clockwise motion advances UI.
+                cross += ox * nz - oz * nx;
                 dot += ox * nx + oz * nz;
                 spread += ox * ox + oz * oz;
             }
