@@ -3,6 +3,13 @@
 #include <cmath>
 #include <limits>
 
+#if defined(ANDROID)
+#include <android/log.h>
+#define SURFACE_LOG(...) __android_log_print(ANDROID_LOG_INFO, "SceneSurface", __VA_ARGS__)
+#else
+#define SURFACE_LOG(...)
+#endif
+
 bool SceneSurface::Initialize(XrInstance instance, XrSession newSession) {
     session = newSession;
     auto get = [&](const char* name, PFN_xrVoidFunction* function) {
@@ -22,18 +29,17 @@ void SceneSurface::RequestQuery(XrTime time) {
     if (!available || querying || !planes.empty() ||
         (lastQueryTime != 0 && time - lastQueryTime < 5000000000LL)) return;
     lastQueryTime = time;
-    XrSpaceStorageLocationFilterInfoFB storage{
-        XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB, nullptr,
-        XR_SPACE_STORAGE_LOCATION_LOCAL_FB};
     XrSpaceComponentFilterInfoFB bounded{
-        XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB, &storage,
+        XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB, nullptr,
         XR_SPACE_COMPONENT_TYPE_BOUNDED_2D_FB};
     XrSpaceQueryInfoFB query{
         XR_TYPE_SPACE_QUERY_INFO_FB, nullptr, XR_SPACE_QUERY_ACTION_LOAD_FB,
         256, 0, reinterpret_cast<XrSpaceFilterInfoBaseHeaderFB*>(&bounded), nullptr};
     XrAsyncRequestIdFB requestId = 0;
-    querying = XR_SUCCEEDED(querySpaces(session,
-        reinterpret_cast<XrSpaceQueryInfoBaseHeaderFB*>(&query), &requestId));
+    const XrResult result = querySpaces(session,
+        reinterpret_cast<XrSpaceQueryInfoBaseHeaderFB*>(&query), &requestId);
+    querying = XR_SUCCEEDED(result);
+    SURFACE_LOG("Plane query result=%d", result);
 }
 
 void SceneSurface::HandleEvent(const XrEventDataBaseHeader* event) {
@@ -42,18 +48,32 @@ void SceneSurface::HandleEvent(const XrEventDataBaseHeader* event) {
         const auto* resultEvent =
             reinterpret_cast<const XrEventDataSpaceQueryResultsAvailableFB*>(event);
         XrSpaceQueryResultsFB result{XR_TYPE_SPACE_QUERY_RESULTS_FB};
-        if (XR_FAILED(retrieveResults(session, resultEvent->requestId, &result)) ||
-            result.resultCountOutput == 0) return;
+        const XrResult countResult =
+            retrieveResults(session, resultEvent->requestId, &result);
+        if (XR_FAILED(countResult)) {
+            SURFACE_LOG("Plane result count failed=%d", countResult);
+            return;
+        }
+        SURFACE_LOG("Plane query returned %u candidates", result.resultCountOutput);
+        if (result.resultCountOutput == 0) return;
         std::vector<XrSpaceQueryResultFB> entries(result.resultCountOutput);
         result.resultCapacityInput = static_cast<uint32_t>(entries.size());
         result.results = entries.data();
-        if (XR_FAILED(retrieveResults(session, resultEvent->requestId, &result))) return;
+        const XrResult retrieveResult =
+            retrieveResults(session, resultEvent->requestId, &result);
+        if (XR_FAILED(retrieveResult)) {
+            SURFACE_LOG("Plane result retrieval failed=%d", retrieveResult);
+            return;
+        }
         for (uint32_t i = 0; i < result.resultCountOutput; ++i) {
             Plane plane;
             plane.space = entries[i].space;
             planes.push_back(plane);
         }
     } else if (event->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
+        const auto* completed =
+            reinterpret_cast<const XrEventDataSpaceQueryCompleteFB*>(event);
+        SURFACE_LOG("Plane query completed result=%d", completed->result);
         querying = false;
     }
 }
@@ -123,7 +143,10 @@ bool SceneSurface::Fit(XrSpace baseSpace, XrTime time,
         bestPlane = plane.space;
         found = true;
     }
+    const XrSpace previous = selectedPlane;
     selectedPlane = found ? bestPlane : XR_NULL_HANDLE;
+    if (selectedPlane != previous)
+        SURFACE_LOG("Plane selection %s", found ? "fitted" : "none");
     return found;
 }
 
