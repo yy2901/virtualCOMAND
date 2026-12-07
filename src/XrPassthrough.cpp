@@ -1160,7 +1160,7 @@ int main() {
         Mode_NumModes = 6
     };
 
-    float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.2f};
+    float clearColor[4] = {0.035f, 0.04f, 0.06f, 1.0f};
 
 #if defined(XR_USE_PLATFORM_ANDROID)
     while (androidApp->destroyRequested == 0)
@@ -1224,7 +1224,7 @@ int main() {
             clearColor[0] = 0.3f;
             framesCyclePaused++;
         } else {
-            clearColor[0] = 0.0f;
+            clearColor[0] = 0.035f;
         }
         app.appRenderer.scene.SetClearColor(clearColor);
 
@@ -1268,9 +1268,6 @@ int main() {
             locateInfo.time = frameState.predictedDisplayTime;
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
-            handMesh.Update(handLocations);
-            app.appRenderer.scene.UpdateHandMesh(
-                handMesh.positions, handMesh.normals, handMesh.visible);
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
@@ -1287,6 +1284,11 @@ int main() {
                         dialInput.pose.Rotation.Rotate(OVR::Vector3f(0, 0.01f, 0));
                 }
             }
+            handMesh.Update(handLocations,
+                dialInput.placed ? &app.appRenderer.scene.dial.Pose : nullptr,
+                dialInput.radius);
+            app.appRenderer.scene.UpdateHandMesh(
+                handMesh.positions, handMesh.normals, handMesh.visible);
         }
 
         XrPosef xfLocalFromHead;
@@ -1303,10 +1305,11 @@ int main() {
             dialInput.tilt == 2 ? "FORWARD" : dialInput.tilt == -2 ? "BACK" : "NONE";
         char debugText[256];
         snprintf(debugText, sizeof(debugText),
-            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTILT %s %.0fMM  STEPS %d",
+            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nSNAP %d/5  PASSTHROUGH OFF\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTILT %s %.0fMM  STEPS %d",
             dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
             dialInput.straightFingers,
             handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
+            handMesh.snappedFingers,
             dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
             int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
             dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",
@@ -1355,10 +1358,10 @@ int main() {
             }
         }
 
-        // FB_passthrough sample begin
-        // Cycle through passthrough operation / display modes
-        const Mode prevMode = frameCount == 0 ? Mode_Passthrough_Stopped : Mode_Passthrough_Basic;
-        const Mode mode = Mode_Passthrough_Basic;
+        // Keep the sample passthrough objects dormant for now. The projection
+        // layer below is opaque and is the only submitted layer.
+        const Mode prevMode = Mode_Passthrough_Stopped;
+        const Mode mode = Mode_Passthrough_Stopped;
 
         if (mode != prevMode) {
             // Unset any sticky state from the previous mode
@@ -1527,22 +1530,8 @@ int main() {
         app.LayerCount = 0;
         memset(app.Layers, 0, sizeof(CompositionLayerUnion) * MaxLayerCount);
 
-        // FB_passthrough sample begin
-        // passthrough layer is backmost layer (if available)
-        if (passthroughLayer != XR_NULL_HANDLE) {
-            XrCompositionLayerPassthroughFB passthrough_layer = {
-                XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
-            passthrough_layer.layerHandle = passthroughLayer;
-            passthrough_layer.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-            passthrough_layer.space = XR_NULL_HANDLE;
-            app.Layers[app.LayerCount++].Passthrough = passthrough_layer;
-        }
-        // FB_passthrough sample end
-
         XrCompositionLayerProjection proj_layer = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-        proj_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-        proj_layer.layerFlags |= XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
-        proj_layer.layerFlags |= XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+        proj_layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
         proj_layer.space = app.LocalSpace;
         proj_layer.viewCount = NUM_EYES;
         proj_layer.views = proj_views;

@@ -1180,8 +1180,8 @@ void Scene::Create() {
     }
     struct DebugVertex { float position[3]; float uv[2]; };
     const DebugVertex vertices[4] = {
-        {{-0.32f, 0.13f, 0}, {0, 0}}, {{0.32f, 0.13f, 0}, {1, 0}},
-        {{-0.32f, -0.13f, 0}, {0, 1}}, {{0.32f, -0.13f, 0}, {1, 1}}};
+        {{-0.32f, 0.17f, 0}, {0, 0}}, {{0.32f, 0.17f, 0}, {1, 0}},
+        {{-0.32f, -0.17f, 0}, {0, 1}}, {{0.32f, -0.17f, 0}, {1, 1}}};
     const uint16_t indices[6] = {0, 2, 1, 1, 2, 3};
     DebugQuad.VertexCount = 4;
     DebugQuad.IndexCount = 6;
@@ -1197,7 +1197,7 @@ void Scene::Create() {
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
     GL(glGenTextures(1, &DebugTexture));
     GL(glBindTexture(GL_TEXTURE_2D, DebugTexture));
-    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 512, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
+    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 512, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
@@ -1208,7 +1208,7 @@ void Scene::Create() {
     CreatedScene = true;
 
     CreateVAOs();
-    float c[] = {0.3, 0.3, 0.3, 0.0};
+    float c[] = {0.035f, 0.04f, 0.06f, 1.0f};
     SetClearColor(c);
 }
 
@@ -1271,7 +1271,7 @@ void AppRenderer::Destroy() {
 
 static void UploadDebugTexture(Scene& scene) {
     if (!scene.DebugDirty) return;
-    constexpr int width = 512, height = 192;
+    constexpr int width = 512, height = 256;
     std::vector<uint8_t> pixels(width * height * 4);
     auto pixel = [&](int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
         if (x < 0 || x >= width || y < 0 || y >= height) return;
@@ -1287,7 +1287,7 @@ static void UploadDebugTexture(Scene& scene) {
     int col = 0, row = 0;
     for (const unsigned char* p = (const unsigned char*)scene.DebugText; *p; ++p) {
         if (*p == '\n') { ++row; col = 0; continue; }
-        if (row >= 7 || col >= 30) { ++col; continue; }
+        if (row >= 9 || col >= 30) { ++col; continue; }
         const unsigned char ch = *p < 128 ? *p : '?';
         for (int gy = 0; gy < 8; ++gy) {
             for (int gx = 0; gx < 8; ++gx) {
