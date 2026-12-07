@@ -4,6 +4,7 @@
 #include <jni.h>
 #endif
 #include "XrPassthrough.h"
+#include "FingerRotation.h"
 
 // Place from the plane fitted to five fingertips; use palm joints only for contact input.
 struct NativeDialInput {
@@ -15,6 +16,8 @@ struct NativeDialInput {
     float planeErrorMm = 0.0f;
     bool placed = false;
     bool touching = false;
+    bool rotating = false;
+    int fingersInDial = 0;
     bool pressing = false;
     int pressCount = 0;
     int rotationSteps = 0;
@@ -35,14 +38,13 @@ private:
     OVR::Vector3f stableForward;
     float stableRadius = 0.055f;
     OVR::Vector3f contactPalm;
-    OVR::Vector3f contactHeading;
     OVR::Vector3f lastPalm;
     XrTime lastPalmTime = 0;
     XrTime lastPressTime = 0;
     float filteredDownSpeed = 0.0f;
     float downTravel = 0.0f;
-    float lastAngle = 0.0f;
-    float accumulatedAngle = 0.0f;
-    int lastContactStep = 0;
+    FingerRotation fingerRotation;
+    uint32_t fingersInDialMask = 0;
     void Release();
+    void UpdateFingerRotation(const XrHandJointLocationsEXT& hand);
 };

@@ -1,7 +1,5 @@
 #include "NativeHandMesh.h"
 
-#include <algorithm>
-#include <cmath>
 #include <limits>
 
 bool NativeHandMesh::Load(XrHandTrackerEXT tracker, PFN_xrGetHandMeshFB getHandMesh) {
@@ -55,9 +53,7 @@ bool NativeHandMesh::Load(XrHandTrackerEXT tracker, PFN_xrGetHandMeshFB getHandM
     return true;
 }
 
-void NativeHandMesh::Update(const XrHandJointLocationsEXT& joints,
-                            const OVR::Posef* dialPose, float dialRadius) {
-    snappedFingers = 0;
+void NativeHandMesh::Update(const XrHandJointLocationsEXT& joints) {
     visible = loaded && joints.isActive;
     if (!visible) return;
     OVR::Posef visualPoses[XR_HAND_JOINT_COUNT_EXT];
@@ -69,58 +65,6 @@ void NativeHandMesh::Update(const XrHandJointLocationsEXT& joints,
             return;
         }
         visualPoses[i] = OvrFromXr(joints.jointLocations[i].pose);
-    }
-    if (dialPose && dialRadius > 0.02f) {
-        const OVR::Matrix4f dialMatrix(*dialPose);
-        const OVR::Matrix4f dialInverse = dialMatrix.Inverted();
-        constexpr XrHandJointEXT fingerJoints[5][3] = {
-            {XR_HAND_JOINT_THUMB_PROXIMAL_EXT, XR_HAND_JOINT_THUMB_DISTAL_EXT,
-             XR_HAND_JOINT_THUMB_TIP_EXT},
-            {XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT, XR_HAND_JOINT_INDEX_DISTAL_EXT,
-             XR_HAND_JOINT_INDEX_TIP_EXT},
-            {XR_HAND_JOINT_MIDDLE_INTERMEDIATE_EXT, XR_HAND_JOINT_MIDDLE_DISTAL_EXT,
-             XR_HAND_JOINT_MIDDLE_TIP_EXT},
-            {XR_HAND_JOINT_RING_INTERMEDIATE_EXT, XR_HAND_JOINT_RING_DISTAL_EXT,
-             XR_HAND_JOINT_RING_TIP_EXT},
-            {XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT, XR_HAND_JOINT_LITTLE_DISTAL_EXT,
-             XR_HAND_JOINT_LITTLE_TIP_EXT}};
-        // Match the rendered cylinder: its local half-height is 8 mm and its
-        // rounded side has an elliptical profile from 0.86R to R.
-        constexpr float halfHeight = 0.008f;
-        for (const auto& finger : fingerJoints) {
-            const OVR::Vector3f tip = dialInverse.Transform(
-                visualPoses[finger[2]].Translation);
-            const float radial = std::hypot(tip.x, tip.z);
-            if (std::fabs(tip.y) > halfHeight) {
-                continue;
-            }
-            const float vertical = tip.y / halfHeight;
-            const float edgeRadius = dialRadius *
-                (0.86f + 0.14f * std::sqrt(std::max(0.0f, 1.0f - vertical * vertical)));
-            if (radial >= edgeRadius) continue;
-
-            OVR::Vector3f direction(tip.x, 0, tip.z);
-            if (radial < 0.002f) {
-                const OVR::Vector3f distal = dialInverse.Transform(
-                    visualPoses[finger[1]].Translation);
-                direction = OVR::Vector3f(distal.x, 0, distal.z);
-            }
-            if (direction.LengthSq() < 1e-8f) continue;
-            direction = direction.Normalized();
-            // OpenXR's joint radius approximates the distance to the skin.
-            // Keep the fingertip center one radius outside the dial surface.
-            const float tipRadius = std::clamp(
-                joints.jointLocations[finger[2]].radius, 0.003f, 0.015f);
-            const float contactRadius = edgeRadius + tipRadius + 0.001f;
-            const OVR::Vector3f target = dialMatrix.Transform(
-                OVR::Vector3f(direction.x * contactRadius,
-                              tip.y, direction.z * contactRadius));
-            const OVR::Vector3f delta = target - visualPoses[finger[2]].Translation;
-            visualPoses[finger[0]].Translation += delta * 0.20f;
-            visualPoses[finger[1]].Translation += delta * 0.55f;
-            visualPoses[finger[2]].Translation += delta;
-            ++snappedFingers;
-        }
     }
     OVR::Matrix4f skin[XR_HAND_JOINT_COUNT_EXT];
     for (int i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {

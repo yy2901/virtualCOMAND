@@ -139,15 +139,6 @@ bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
         (tips[1] - tips[4]).Length() > 0.055f;
 }
 
-float SignedAngle(const Vector3f& a, const Vector3f& b, const Vector3f& normal) {
-    return std::atan2(normal.Dot(a.Cross(b)), a.Dot(b)) * 180.0f / kPi;
-}
-
-float DeltaAngle(float previous, float current) {
-    float result = std::fmod(current - previous + 180.0f, 360.0f);
-    if (result < 0.0f) result += 360.0f;
-    return result - 180.0f;
-}
 }
 
 void NativeDialInput::Release() {
@@ -155,9 +146,40 @@ void NativeDialInput::Release() {
     pressing = false;
     tilt = 0;
     displacementX = displacementForward = 0;
-    rotationDegrees = 0.0f;
     lastPalmTime = 0;
     filteredDownSpeed = downTravel = 0;
+}
+
+void NativeDialInput::UpdateFingerRotation(const XrHandJointLocationsEXT& hand) {
+    constexpr XrHandJointEXT tips[5] = {
+        XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT,
+        XR_HAND_JOINT_MIDDLE_TIP_EXT, XR_HAND_JOINT_RING_TIP_EXT,
+        XR_HAND_JOINT_LITTLE_TIP_EXT};
+    FingerRotation::Point points[5]{};
+    uint32_t mask = 0;
+    if (placed && hand.isActive) {
+        const OVR::Matrix4f inverse = OVR::Matrix4f(pose).Inverted();
+        for (int i = 0; i < 5; ++i) {
+            if (!Valid(hand, tips[i])) continue;
+            const Vector3f local = inverse.Transform(Point(hand, tips[i]));
+            const float tipRadius = std::clamp(
+                hand.jointLocations[tips[i]].radius, 0.003f, 0.015f);
+            // The projected finger center must enter the dial disk. Allow
+            // nearby depth because the fingertip surface reaches below its joint.
+            const float exitMargin = (fingersInDialMask & (1u << i)) ? 0.008f : 0.0f;
+            if (std::hypot(local.x, local.z) >= radius + exitMargin ||
+                std::fabs(local.y) > 0.008f + tipRadius + 0.012f + exitMargin) continue;
+            points[i] = {local.x, local.z};
+            mask |= 1u << i;
+        }
+    }
+    fingersInDial = 0;
+    for (int i = 0; i < 5; ++i) fingersInDial += (mask >> i) & 1u;
+    fingersInDialMask = mask;
+    rotating = fingersInDial >= 2;
+    const FingerRotation::Result result = fingerRotation.Update(mask, points);
+    rotationDegrees += result.degrees;
+    rotationSteps += result.steps;
 }
 
 void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
@@ -175,6 +197,10 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
 
     if (flatHand) {
         Release();
+        fingerRotation.Reset();
+        rotating = false;
+        fingersInDial = 0;
+        fingersInDialMask = 0;
         const bool moved = stableSince == 0 || (center - stableCenter).Length() > 0.025f ||
             normal.Dot(stableNormal) < std::cos(12.0f * kPi / 180.0f) ||
             forward.Dot(stableForward) < std::cos(12.0f * kPi / 180.0f);
@@ -198,6 +224,7 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
             pose = OVR::Posef(OVR::Quatf::LookRotation(forward, normal),
                 dialCenter + normal * 0.006f);
             radius = stableRadius;
+            rotationDegrees = 0.0f;
             placed = true;
             armed = false;
         }
@@ -207,6 +234,7 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
     armed = true;
     stableSince = 0;
     holdProgress = 0;
+    UpdateFingerRotation(hand);
     if (!placed || !Valid(hand, XR_HAND_JOINT_PALM_EXT) ||
         !Valid(hand, XR_HAND_JOINT_INDEX_METACARPAL_EXT) ||
         !Valid(hand, XR_HAND_JOINT_LITTLE_METACARPAL_EXT) ||
@@ -228,16 +256,12 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
         std::fabs(offset.Dot(up)) > 0.12f || rawHeading.LengthSq() < 1e-8f) {
         Release(); return;
     }
-    const Vector3f heading = rawHeading.Normalized();
     if (!touching) {
         touching = true;
         contactPalm = palm;
-        contactHeading = heading;
         lastPalm = palm;
         lastPalmTime = time;
         filteredDownSpeed = downTravel = 0;
-        lastAngle = accumulatedAngle = 0.0f;
-        lastContactStep = 0;
     }
     const Vector3f move = palm - contactPalm;
     if (lastPalmTime != 0 && time > lastPalmTime) {
@@ -272,11 +296,4 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
     else if (tilt == -1) displacementX = std::clamp(x, -0.06f, 0.0f);
     else if (tilt == 2) displacementForward = std::clamp(y, 0.0f, 0.06f);
     else if (tilt == -2) displacementForward = std::clamp(y, -0.06f, 0.0f);
-    const float angle = SignedAngle(contactHeading, heading, up);
-    accumulatedAngle += DeltaAngle(lastAngle, angle);
-    lastAngle = angle;
-    rotationDegrees = accumulatedAngle;
-    const int step = static_cast<int>(std::round(accumulatedAngle / 18.0f));
-    rotationSteps += step - lastContactStep;
-    lastContactStep = step;
 }

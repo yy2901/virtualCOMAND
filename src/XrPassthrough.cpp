@@ -904,7 +904,6 @@ int main() {
     NativeDialInput dialInput;
     NativeHandMesh handMesh;
     int uiFocus = 7;
-    int previousTilt = 0;
     int previousRotationSteps = 0;
     if (supportsHandMesh && !handMesh.Load(rightHandTracker, getHandMesh)) {
         ALOGE("Failed to load runtime hand mesh; hand joint input remains available");
@@ -1273,15 +1272,6 @@ int main() {
             const XrResult handResult = xrLocateHandJointsEXT(rightHandTracker, &locateInfo, &handLocations);
             if (XR_FAILED(handResult)) handLocations.isActive = XR_FALSE;
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
-            if (dialInput.tilt != previousTilt && dialInput.tilt != 0) {
-                int col = uiFocus % 5, row = uiFocus / 5;
-                if (dialInput.tilt == 1) col = std::min(4, col + 1);
-                else if (dialInput.tilt == -1) col = std::max(0, col - 1);
-                else if (dialInput.tilt == 2) row = std::max(0, row - 1);
-                else if (dialInput.tilt == -2) row = std::min(2, row + 1);
-                uiFocus = row * 5 + col;
-            }
-            previousTilt = dialInput.tilt;
             const int rotationDelta = dialInput.rotationSteps - previousRotationSteps;
             if (rotationDelta != 0) {
                 uiFocus = (uiFocus + rotationDelta % 15 + 15) % 15;
@@ -1291,10 +1281,10 @@ int main() {
             app.appRenderer.scene.dial.Active = dialInput.placed;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
             app.appRenderer.scene.DialRadius = dialInput.radius;
+            const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
+            app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
+                OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
             if (dialInput.touching) {
-                const float radians = dialInput.rotationDegrees * 3.14159265f / 180.0f;
-                app.appRenderer.scene.dial.Pose.Rotation = dialInput.pose.Rotation *
-                    OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
                 app.appRenderer.scene.dial.Pose.Translation +=
                     dialInput.pose.Rotation.Rotate(OVR::Vector3f(
                         dialInput.displacementX, 0, dialInput.displacementForward));
@@ -1303,9 +1293,7 @@ int main() {
                         dialInput.pose.Rotation.Rotate(OVR::Vector3f(0, 0.01f, 0));
                 }
             }
-            handMesh.Update(handLocations,
-                dialInput.placed ? &app.appRenderer.scene.dial.Pose : nullptr,
-                dialInput.radius);
+            handMesh.Update(handLocations);
             app.appRenderer.scene.UpdateHandMesh(
                 handMesh.positions, handMesh.normals, handMesh.visible);
         }
@@ -1327,11 +1315,11 @@ int main() {
             dialInput.tilt == 2 ? "FORWARD" : dialInput.tilt == -2 ? "BACK" : "NONE";
         char debugText[256];
         snprintf(debugText, sizeof(debugText),
-            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nSNAP %d/5  PASSTHROUGH OFF\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTILT %s %.0fMM  STEPS %d",
+            "VIRTUAL COMAND / OPENXR\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nIN DIAL %d/5  ROTATE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nDIAL %s\nTOUCH %s  PRESS %s #%d\nTILT %s %.0fMM  STEPS %d",
             dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
             dialInput.straightFingers,
             handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
-            handMesh.snappedFingers,
+            dialInput.fingersInDial, dialInput.rotating ? "YES" : "NO",
             dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
             int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
             dialInput.touching ? "YES" : "NO", dialInput.pressing ? "YES" : "NO",

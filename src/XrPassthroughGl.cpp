@@ -1382,7 +1382,7 @@ static void UploadUiTexture(Scene& scene) {
                   focused ? 255 : 207);
         }
     }
-    label(34, 379, "TILT: MOVE    TURN: NEXT / PREV", 1, 155, 183, 195);
+    label(34, 379, "TWO FINGERS IN DIAL: TURN TO SELECT", 1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
     GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                        GL_RGBA, GL_UNSIGNED_BYTE, pixels.data()));
