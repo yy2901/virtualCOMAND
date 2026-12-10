@@ -21,6 +21,7 @@ fi
 
 sample_dir="$sdk_dir/Samples/XrSamples/XrPassthrough"
 rm -f "$sample_dir/Src/SceneSurface.cpp" "$sample_dir/Src/SceneSurface.h"
+rm -f "$sample_dir/Src/ClickwheelMath.h"
 cp "$repo_dir/CMakeLists.txt" "$sample_dir/CMakeLists.txt"
 cp "$repo_dir"/src/* "$sample_dir/Src/"
 cp "$repo_dir/android/AndroidManifest.xml" "$repo_dir/android/build.gradle" \

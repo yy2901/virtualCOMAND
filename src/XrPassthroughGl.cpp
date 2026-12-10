@@ -1280,32 +1280,14 @@ void Scene::Create() {
             const float dz = (127.5f - y) / 127.5f;
             const float r = std::hypot(dx, dz);
             if (r > 0.82f) continue;
-            const bool center = r < 0.31f;
-            const bool divider = !center && std::fabs(std::fabs(dx) - std::fabs(dz)) < 0.012f;
-            const bool border = std::fabs(r - 0.31f) < 0.015f ||
-                                std::fabs(r - 0.80f) < 0.015f;
+            const bool border = std::fabs(r - 0.80f) < 0.015f;
+            const bool innerGuide = std::fabs(r - 0.47f) < 0.010f;
             wheelPixel(x, y,
-                border ? 116 : center ? 30 : divider ? 78 : 22,
-                border ? 238 : center ? 89 : divider ? 160 : 52,
-                border ? 221 : center ? 94 : divider ? 167 : 65, 240);
+                border ? 116 : innerGuide ? 56 : 22,
+                border ? 238 : innerGuide ? 143 : 52,
+                border ? 221 : innerGuide ? 150 : 65, 240);
         }
     }
-    auto wheelLabel = [&](int x, int y, const char* word) {
-        for (const unsigned char* p = (const unsigned char*)word; *p; ++p, x += 18) {
-            for (int gy = 0; gy < 8; ++gy)
-                for (int gx = 0; gx < 8; ++gx)
-                    if (font8x8_basic[*p][gy] & (1 << gx))
-                        for (int sy = 0; sy < 2; ++sy)
-                            for (int sx = 0; sx < 2; ++sx)
-                                wheelPixel(x + gx * 2 + sx, y + gy * 2 + sy,
-                                           230, 251, 248, 255);
-        }
-    };
-    wheelLabel(110, 47, "UP");
-    wheelLabel(110, 193, "DN");
-    wheelLabel(57, 119, "L");
-    wheelLabel(183, 119, "R");
-    wheelLabel(110, 119, "OK");
     GL(glGenTextures(1, &WheelTexture));
     GL(glBindTexture(GL_TEXTURE_2D, WheelTexture));
     GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0,
@@ -1521,8 +1503,8 @@ static void UploadUiTexture(Scene& scene) {
     }
     label(34, 379, scene.UiMode == 0
           ? "DIAL: TWO FINGERS TO TURN / LEFT PINCH: TAB"
-          : scene.UiMode == 1 ? "WHEEL: TAP OR SWIPE / LEFT PINCH: TAB"
-                              : "PAD: SWIPE TO MOVE / TAP TO SELECT / LEFT PINCH: TAB",
+          : scene.UiMode == 1 ? "WHEEL: CIRCLE ANYWHERE / TAP TO SELECT"
+                              : "PAD: SWIPE ANYWHERE / TAP TO SELECT",
           1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
     GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,

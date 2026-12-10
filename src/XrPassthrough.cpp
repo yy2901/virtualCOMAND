@@ -1176,7 +1176,8 @@ int main() {
         Mode_NumModes = 6
     };
 
-    float clearColor[4] = {0.035f, 0.04f, 0.06f, 1.0f};
+    float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    Mode prevMode = Mode_Passthrough_Stopped;
 
 #if defined(XR_USE_PLATFORM_ANDROID)
     while (androidApp->destroyRequested == 0)
@@ -1331,21 +1332,13 @@ int main() {
             } else if (uiMode == 1) {
                 previousRotationSteps = dialInput.rotationSteps;
                 if (dialInput.placed) {
-                    clickwheel.Update(handLocations, wheelPose, wheelRadius,
+                    clickwheel.Update(handLocations, wheelPose,
                                       frameState.predictedDisplayTime);
                     if (clickwheel.scrollSteps != 0)
                         uiFocus = (uiFocus + clickwheel.scrollSteps % 15 + 15) % 15;
-                    const int col = uiFocus % 5, row = uiFocus / 5;
-                    switch (clickwheel.tap) {
-                        case WheelZone::Up: uiFocus = std::max(0, row - 1) * 5 + col; break;
-                        case WheelZone::Down: uiFocus = std::min(2, row + 1) * 5 + col; break;
-                        case WheelZone::Left: uiFocus = row * 5 + std::max(0, col - 1); break;
-                        case WheelZone::Right: uiFocus = row * 5 + std::min(4, col + 1); break;
-                        case WheelZone::Center:
-                            uiSelected = uiFocus;
-                            ++uiClicks;
-                            break;
-                        default: break;
+                    if (clickwheel.tapped) {
+                        uiSelected = uiFocus;
+                        ++uiClicks;
                     }
                 } else {
                     clickwheel.Reset();
@@ -1353,7 +1346,7 @@ int main() {
             } else {
                 previousRotationSteps = dialInput.rotationSteps;
                 if (dialInput.placed) {
-                    touchpad.Update(handLocations, wheelPose, wheelRadius,
+                    touchpad.Update(handLocations, wheelPose,
                                     frameState.predictedDisplayTime);
                     const int col = uiFocus % 5, row = uiFocus / 5;
                     if (touchpad.horizontalSteps != 0)
@@ -1404,10 +1397,10 @@ int main() {
         }
         app.appRenderer.scene.UiPose = OvrFromXr(xfLocalFromHead);
         app.appRenderer.scene.UiPose.Translation +=
-            app.appRenderer.scene.UiPose.Rotation.Rotate(OVR::Vector3f(0, 0.13f, -1.2f));
+            app.appRenderer.scene.UiPose.Rotation.Rotate(OVR::Vector3f(0, -0.50f, -0.85f));
         app.appRenderer.scene.DebugPose = OvrFromXr(xfLocalFromHead);
         app.appRenderer.scene.DebugPose.Translation +=
-            app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, -0.50f, -0.85f));
+            app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, 0.13f, -1.2f));
         char debugText[256];
         if (uiMode == 0) {
             snprintf(debugText, sizeof(debugText),
@@ -1422,18 +1415,18 @@ int main() {
                 dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
         } else if (uiMode == 1) {
             snprintf(debugText, sizeof(debugText),
-                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON WHEEL %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nOFFSET DOWN 15MM\nLAST TAP %s  CLICKS %d\nSWIPE %+d  FOCUS %02d",
+                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON PLANE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nOFFSET DOWN 15MM\nTAPS %d  INFINITE PLANE\nTURN %+d  FOCUS %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
                 dialInput.straightFingers,
                 handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
                 clickwheel.contact ? "YES" : "NO",
                 dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
                 int(dialInput.holdProgress * 100),
-                WheelZoneName(clickwheel.lastTap), clickwheel.clicks,
+                clickwheel.clicks,
                 clickwheel.scrollSteps, uiFocus + 1);
         } else {
             snprintf(debugText, sizeof(debugText),
-                "VIRTUAL COMAND / TOUCHPAD\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON PAD %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nOFFSET DOWN 15MM\nSWIPE H %+d  V %+d\nTAPS %d  FOCUS %02d",
+                "VIRTUAL COMAND / TOUCHPAD\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON PLANE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nOFFSET DOWN 15MM\nSWIPE H %+d  V %+d\nTAPS %d  FOCUS %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
                 dialInput.straightFingers,
                 handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
@@ -1485,10 +1478,7 @@ int main() {
             }
         }
 
-        // Keep the sample passthrough objects dormant for now. The projection
-        // layer below is opaque and is the only submitted layer.
-        const Mode prevMode = Mode_Passthrough_Stopped;
-        const Mode mode = Mode_Passthrough_Stopped;
+        const Mode mode = Mode_Passthrough_Basic;
 
         if (mode != prevMode) {
             // Unset any sticky state from the previous mode
@@ -1564,6 +1554,7 @@ int main() {
                 default:
                     break;
             }
+            prevMode = mode;
         }
         // per frame style adjustments for DynamicRamp
         if (mode == Mode_Passthrough_DynamicRamp) {
@@ -1657,8 +1648,18 @@ int main() {
         app.LayerCount = 0;
         memset(app.Layers, 0, sizeof(CompositionLayerUnion) * MaxLayerCount);
 
+        if (passthroughLayer != XR_NULL_HANDLE) {
+            XrCompositionLayerPassthroughFB passthroughLayerInfo = {
+                XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
+            passthroughLayerInfo.layerHandle = passthroughLayer;
+            passthroughLayerInfo.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            passthroughLayerInfo.space = XR_NULL_HANDLE;
+            app.Layers[app.LayerCount++].Passthrough = passthroughLayerInfo;
+        }
+
         XrCompositionLayerProjection proj_layer = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-        proj_layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
+        proj_layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT |
+                                XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         proj_layer.space = app.LocalSpace;
         proj_layer.viewCount = NUM_EYES;
         proj_layer.views = proj_views;

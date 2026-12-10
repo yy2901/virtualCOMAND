@@ -4,28 +4,22 @@
 #include <jni.h>
 #endif
 #include "XrPassthrough.h"
-#include "ClickwheelMath.h"
+#include "PlanarTurn.h"
 
 struct ClickwheelInput {
-    WheelZone tap = WheelZone::None;
-    WheelZone lastTap = WheelZone::None;
+    bool tapped = false;
     int clicks = 0;
     int scrollSteps = 0;
     bool contact = false;
 
     void Reset();
     void Update(const XrHandJointLocationsEXT& hand, const OVR::Posef& pose,
-                float radius, XrTime time);
+                XrTime time);
 
 private:
-    bool armed = false;
-    bool ringActive = false;
-    float previousX = 0.0f;
-    float previousZ = 0.0f;
-    float previousY = 0.0f;
-    bool hadPrevious = false;
-    float remainingDegrees = 0.0f;
-    XrTime lastTapTime = 0;
+    PlanarTurn turn;
+    bool scrolled = false;
+    float startX = 0.0f, startZ = 0.0f;
+    float maxTravel = 0.0f;
+    XrTime touchStart = 0;
 };
-
-const char* WheelZoneName(WheelZone zone);
