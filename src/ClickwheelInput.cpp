@@ -10,6 +10,8 @@ void ClickwheelInput::Reset() {
     touchStart = 0;
     maxTravel = 0.0f;
     scrolled = false;
+    armed = true;
+    tapEligible = tapCommitted = false;
     turn.Reset();
 }
 
@@ -27,11 +29,15 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         OvrFromXr(hand.jointLocations[tip].pose.position));
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
     const bool touching = local.y <= tipRadius + 0.008f && local.y >= -0.030f;
+    if (local.y > tipRadius + 0.012f) armed = true;
     if (touching && !contact) {
         startX = local.x;
         startZ = local.z;
         maxTravel = 0.0f;
         scrolled = false;
+        tapEligible = armed;
+        tapCommitted = false;
+        armed = false;
         touchStart = time;
         turn.Reset();
         turn.Update(local.x, local.z);
@@ -40,16 +46,23 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
             std::hypot(local.x - startX, local.z - startZ));
         scrollSteps = turn.Update(local.x, local.z);
         scrolled |= scrollSteps != 0;
+        if (tapEligible && !tapCommitted && !scrolled &&
+            maxTravel < 0.008f && time - touchStart >= 70000000LL) {
+            tapped = tapCommitted = true;
+            ++clicks;
+        }
     } else if (contact) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
         const XrTime duration = time - touchStart;
-        if (!scrolled && maxTravel < 0.010f && duration >= 30000000LL &&
+        if (tapEligible && !tapCommitted && !scrolled &&
+            maxTravel < 0.010f && duration >= 30000000LL &&
             duration <= 350000000LL) {
             tapped = true;
             ++clicks;
         }
         turn.Reset();
+        tapEligible = false;
     }
     contact = touching;
 }

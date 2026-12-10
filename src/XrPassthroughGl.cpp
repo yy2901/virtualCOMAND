@@ -1463,15 +1463,18 @@ static void UploadUiTexture(Scene& scene) {
     rect(0, 0, width, height, 9, 20, 30, 240);
     rect(0, 0, width, 4, 69, 222, 207, 255);
     label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
-    rect(324, 12, 406, 42, scene.UiMode == 0 ? 45 : 23,
+    rect(290, 12, 364, 42, scene.UiMode == 0 ? 45 : 23,
          scene.UiMode == 0 ? 168 : 57, scene.UiMode == 0 ? 167 : 73, 255);
-    rect(416, 12, 530, 42, scene.UiMode == 1 ? 45 : 23,
+    rect(370, 12, 458, 42, scene.UiMode == 1 ? 45 : 23,
          scene.UiMode == 1 ? 168 : 57, scene.UiMode == 1 ? 167 : 73, 255);
-    rect(540, 12, 630, 42, scene.UiMode == 2 ? 45 : 23,
+    rect(464, 12, 528, 42, scene.UiMode == 2 ? 45 : 23,
          scene.UiMode == 2 ? 168 : 57, scene.UiMode == 2 ? 167 : 73, 255);
-    label(332, 18, "DIAL", 1, 231, 250, 247);
-    label(422, 18, "WHEEL", 1, 231, 250, 247);
-    label(548, 18, "PAD", 1, 231, 250, 247);
+    rect(534, 12, 630, 42, scene.UiMode == 3 ? 45 : 23,
+         scene.UiMode == 3 ? 168 : 57, scene.UiMode == 3 ? 167 : 73, 255);
+    label(298, 18, "DIAL", 1, 231, 250, 247);
+    label(378, 18, "WHEEL", 1, 231, 250, 247);
+    label(472, 18, "PAD", 1, 231, 250, 247);
+    label(541, 18, "META", 1, 231, 250, 247);
     char focusText[32];
     std::snprintf(focusText, sizeof(focusText), "FOCUS %02d / 15", scene.UiFocus + 1);
     label(34, 51, focusText, 2, 94, 228, 210);
@@ -1504,7 +1507,8 @@ static void UploadUiTexture(Scene& scene) {
     label(34, 379, scene.UiMode == 0
           ? "DIAL: TWO FINGERS TO TURN / LEFT PINCH: TAB"
           : scene.UiMode == 1 ? "WHEEL: CIRCLE ANYWHERE / TAP TO SELECT"
-                              : "PAD: SWIPE ANYWHERE / TAP TO SELECT",
+          : scene.UiMode == 2 ? "PAD: SWIPE ANYWHERE / TAP TO SELECT"
+                              : "META: THUMB SWIPE / THUMB TAP TO SELECT",
           1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
     GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,

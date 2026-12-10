@@ -55,6 +55,7 @@ Authors   :
 #include "NativeHandMesh.h"
 #include "ClickwheelInput.h"
 #include "TouchpadInput.h"
+#include "FingertipSurface.h"
 
 using namespace OVR;
 
@@ -696,6 +697,8 @@ int main() {
     std::vector<const char*> enabledExtensions(
         requiredExtensionNames, requiredExtensionNames + numRequiredExtensions);
     bool supportsHandMesh = false;
+    bool hasHandInteraction = false;
+    bool hasMicrogestures = false;
 
     // Check the list of required extensions against what is supported by the runtime.
     {
@@ -712,6 +715,10 @@ int main() {
             ALOGV("Extension #%d = '%s'.", i, extensionProperties[i].extensionName);
             if (!strcmp(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME,
                         extensionProperties[i].extensionName)) supportsHandMesh = true;
+            if (!strcmp(XR_EXT_HAND_INTERACTION_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) hasHandInteraction = true;
+            if (!strcmp(XR_META_HAND_TRACKING_MICROGESTURES_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) hasMicrogestures = true;
         }
 
         for (uint32_t i = 0; i < numRequiredExtensions; i++) {
@@ -730,6 +737,13 @@ int main() {
         }
     }
     if (supportsHandMesh) enabledExtensions.push_back(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME);
+    const bool supportsMicrogestures = hasHandInteraction && hasMicrogestures;
+    if (supportsMicrogestures) {
+        enabledExtensions.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
+        enabledExtensions.push_back(XR_META_HAND_TRACKING_MICROGESTURES_EXTENSION_NAME);
+    }
+    ALOGE("Microgestures extension=%d hand interaction=%d",
+          hasMicrogestures, hasHandInteraction);
 
     // Create the OpenXR instance.
     XrApplicationInfo appInfo = {};
@@ -899,6 +913,7 @@ int main() {
         ALOGE("Failed to create XR session: %d.", initResult);
         exit(1);
     }
+    FingertipSurface fingertipSurface;
 
     XrHandTrackerEXT rightHandTracker = XR_NULL_HANDLE;
     XrHandTrackerCreateInfoEXT handCreateInfo{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
@@ -916,6 +931,8 @@ int main() {
     int uiMode = 0;
     int uiSelected = -1;
     int uiClicks = 0;
+    int microgestureCount = 0;
+    const char* lastMicrogesture = "NONE";
     bool leftPinchHeld = false;
     int previousRotationSteps = 0;
     if (supportsHandMesh && !handMesh.Load(rightHandTracker, getHandMesh)) {
@@ -1104,7 +1121,7 @@ int main() {
     delete[] images;
     delete[] colorTextures;
 
-    AppInput_init(app);
+    AppInput_init(app, supportsMicrogestures);
 
     // FB_passthrough sample begin
     // Create passthrough objects
@@ -1294,7 +1311,7 @@ int main() {
                     leftJoints[XR_HAND_JOINT_INDEX_TIP_EXT].pose.position);
                 const float pinchDistance = (thumb - index).Length();
                 if (!leftPinchHeld && pinchDistance < 0.020f) {
-                    uiMode = (uiMode + 1) % 3;
+                    uiMode = (uiMode + 1) % 4;
                     leftPinchHeld = true;
                     clickwheel.Reset();
                     touchpad.Reset();
@@ -1306,6 +1323,7 @@ int main() {
             }
         }
 
+        bool surfaceAttached = false;
         if (rightHandTracker != XR_NULL_HANDLE) {
             XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
             XrHandJointLocationsEXT handLocations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
@@ -1319,9 +1337,9 @@ int main() {
             dialInput.Update(handLocations, frameState.predictedDisplayTime);
             const float wheelRadius = std::max(dialInput.radius, 0.070f);
             OVR::Posef wheelPose = dialInput.pose;
-            if (uiMode != 0) {
-                wheelPose.Translation -= wheelPose.Rotation.Rotate(
-                    OVR::Vector3f(0, 0.015f, 0));
+            if (uiMode == 1 || uiMode == 2) {
+                surfaceAttached = fingertipSurface.Update(handLocations);
+                if (surfaceAttached) wheelPose = fingertipSurface.pose;
             }
             if (uiMode == 0) {
                 const int rotationDelta = dialInput.rotationSteps - previousRotationSteps;
@@ -1331,7 +1349,7 @@ int main() {
                 }
             } else if (uiMode == 1) {
                 previousRotationSteps = dialInput.rotationSteps;
-                if (dialInput.placed) {
+                if (surfaceAttached) {
                     clickwheel.Update(handLocations, wheelPose,
                                       frameState.predictedDisplayTime);
                     if (clickwheel.scrollSteps != 0)
@@ -1343,9 +1361,9 @@ int main() {
                 } else {
                     clickwheel.Reset();
                 }
-            } else {
+            } else if (uiMode == 2) {
                 previousRotationSteps = dialInput.rotationSteps;
-                if (dialInput.placed) {
+                if (surfaceAttached) {
                     touchpad.Update(handLocations, wheelPose,
                                     frameState.predictedDisplayTime);
                     const int col = uiFocus % 5, row = uiFocus / 5;
@@ -1360,11 +1378,14 @@ int main() {
                 } else {
                     touchpad.Reset();
                 }
+            } else {
+                previousRotationSteps = dialInput.rotationSteps;
             }
             app.appRenderer.scene.SetUiFocus(uiFocus);
             app.appRenderer.scene.SetUiMode(uiMode);
             app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
-            app.appRenderer.scene.dial.Active = dialInput.placed;
+            app.appRenderer.scene.dial.Active =
+                uiMode == 0 ? dialInput.placed : uiMode != 3 && surfaceAttached;
             app.appRenderer.scene.dial.Pose = dialInput.pose;
             app.appRenderer.scene.DialRadius =
                 uiMode != 0 ? wheelRadius : dialInput.radius;
@@ -1387,6 +1408,34 @@ int main() {
             app.appRenderer.scene.UpdateHandMesh(
                 handMesh.positions, handMesh.normals, handMesh.visible);
         }
+
+        if (uiMode == 3 && supportsMicrogestures) {
+            const Microgesture gesture = AppInput_microgesture();
+            const int col = uiFocus % 5, row = uiFocus / 5;
+            switch (gesture) {
+                case Microgesture::Left:
+                    uiFocus = row * 5 + std::max(0, col - 1);
+                    lastMicrogesture = "LEFT"; break;
+                case Microgesture::Right:
+                    uiFocus = row * 5 + std::min(4, col + 1);
+                    lastMicrogesture = "RIGHT"; break;
+                case Microgesture::Forward:
+                    uiFocus = std::max(0, row - 1) * 5 + col;
+                    lastMicrogesture = "UP"; break;
+                case Microgesture::Backward:
+                    uiFocus = std::min(2, row + 1) * 5 + col;
+                    lastMicrogesture = "DOWN"; break;
+                case Microgesture::Tap:
+                    uiSelected = uiFocus;
+                    ++uiClicks;
+                    lastMicrogesture = "TAP"; break;
+                default: break;
+            }
+            if (gesture != Microgesture::None) ++microgestureCount;
+        }
+        app.appRenderer.scene.SetUiFocus(uiFocus);
+        app.appRenderer.scene.SetUiMode(uiMode);
+        app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
 
         XrPosef xfLocalFromHead;
         {
@@ -1415,26 +1464,27 @@ int main() {
                 dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
         } else if (uiMode == 1) {
             snprintf(debugText, sizeof(debugText),
-                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON PLANE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nOFFSET DOWN 15MM\nTAPS %d  INFINITE PLANE\nTURN %+d  FOCUS %02d",
+                "VIRTUAL COMAND / CLICKWHEEL\nHAND %s  TIPS %d/5\nMESH %s\nINDEX ON PLANE %s\nPLACEMENT LIVE\nSURFACE %s / FOUR TIPS\nTAPS %d  TURN %+d\nFOCUS %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
-                dialInput.straightFingers,
                 handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
                 clickwheel.contact ? "YES" : "NO",
-                dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
-                int(dialInput.holdProgress * 100),
-                clickwheel.clicks,
+                surfaceAttached ? "FITTED" : "WAITING", clickwheel.clicks,
                 clickwheel.scrollSteps, uiFocus + 1);
-        } else {
+        } else if (uiMode == 2) {
             snprintf(debugText, sizeof(debugText),
-                "VIRTUAL COMAND / TOUCHPAD\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nINDEX ON PLANE %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC\nOFFSET DOWN 15MM\nSWIPE H %+d  V %+d\nTAPS %d  FOCUS %02d",
+                "VIRTUAL COMAND / TOUCHPAD\nHAND %s  TIPS %d/5\nMESH %s\nINDEX ON PLANE %s\nPLACEMENT LIVE\nSURFACE %s / FOUR TIPS\nSWIPE H %+d  V %+d\nTAPS %d  FOCUS %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
-                dialInput.straightFingers,
                 handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
                 touchpad.contact ? "YES" : "NO",
-                dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
-                int(dialInput.holdProgress * 100),
+                surfaceAttached ? "FITTED" : "WAITING",
                 touchpad.horizontalSteps, touchpad.verticalSteps,
                 touchpad.taps, uiFocus + 1);
+        } else {
+            snprintf(debugText, sizeof(debugText),
+                "VIRTUAL COMAND / META DPAD\nMICROGESTURE %s\nRIGHT HAND ONLY\nTHUMB ON INDEX SIDE\nSWIPE L/R/U/D: FOCUS\nTHUMB TAP: SELECT\nLAST %s  COUNT %d\nFOCUS %02d  SELECT %02d",
+                supportsMicrogestures ? "READY" : "UNAVAILABLE",
+                lastMicrogesture, microgestureCount, uiFocus + 1,
+                uiSelected + 1);
         }
         app.appRenderer.scene.SetDebugText(debugText);
 

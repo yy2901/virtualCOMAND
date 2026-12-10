@@ -28,4 +28,10 @@ int main() {
     for (int i = 0; i < 100; ++i)
         straight += turn.Update(0.02f * i, 0.5f);
     assert(straight == 0);
+
+    turn.Reset();
+    int zigzag = 0;
+    for (int i = 0; i < 80; ++i)
+        zigzag += turn.Update(0.01f * i, i % 2 == 0 ? 0.0f : 0.004f);
+    assert(zigzag == 0);
 }

@@ -9,6 +9,8 @@ void TouchpadInput::Reset() {
     horizontalSteps = 0;
     verticalSteps = 0;
     moved = false;
+    armed = true;
+    tapEligible = tapCommitted = false;
     maxTravel = 0.0f;
     touchStart = 0;
 }
@@ -30,12 +32,16 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
     const bool touching = local.y <= tipRadius + 0.008f &&
                           local.y >= -0.030f;
+    if (local.y > tipRadius + 0.012f) armed = true;
 
     if (touching && !contact) {
         startX = stepX = local.x;
         startZ = stepZ = local.z;
         maxTravel = 0.0f;
         moved = false;
+        tapEligible = armed;
+        tapCommitted = false;
+        armed = false;
         touchStart = time;
     } else if (touching) {
         maxTravel = std::max(maxTravel,
@@ -54,15 +60,21 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
             stepZ = local.z;
             moved = true;
         }
+        if (tapEligible && !tapCommitted && !moved &&
+            maxTravel < 0.008f && time - touchStart >= 70000000LL) {
+            tapped = tapCommitted = true;
+            ++taps;
+        }
     } else if (contact) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
         const XrTime duration = time - touchStart;
-        if (!moved && maxTravel < 0.010f &&
+        if (tapEligible && !tapCommitted && !moved && maxTravel < 0.010f &&
             duration >= 30000000LL && duration <= 350000000LL) {
             tapped = true;
             ++taps;
         }
+        tapEligible = false;
     }
     contact = touching;
 }

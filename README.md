@@ -19,13 +19,15 @@ A head-facing dummy UI shows a 5-column, 3-row grid. Focus starts on its center 
 
 ## Clickwheel POC
 
-The grid has **DIAL**, **CLICKWHEEL**, and **TOUCHPAD** tabs. Pinch the left thumb and index finger once to cycle tabs. All modes use the same right-hand placement: spread all five right-hand fingers and hold for one second. The middle finger sets the forward direction of the flat controls. The visible flat controls use a larger 14 cm minimum diameter, while the original dial keeps its measured size.
+The grid has **DIAL**, **CLICKWHEEL**, **TOUCHPAD**, and **META** tabs. Pinch the left thumb and index finger once to cycle tabs. The dial still uses the five-finger, one-second placement gesture. Clickwheel and Touchpad instead fit their interaction plane continuously from the right thumb, middle, ring, and little fingertips. The index fingertip is excluded from the fit and handles touch, motion, and tap. The middle finger sets the plane's forward direction. The visible flat controls use a larger 14 cm minimum diameter, while the original dial keeps its measured size.
 
 In the Clickwheel tab, circle the right index fingertip clockwise or counterclockwise anywhere along the placed plane to cycle focus. The turning gesture uses the fingertip path itself, so it does not need to surround the rendered wheel. Each 30 degrees of path turning is one focus step. A short tap anywhere on the plane selects the focused cell when the finger lifts. The rendered wheel has no directional or center buttons.
 
 In the Touchpad tab, slide the right index fingertip roughly left, right, up, or down anywhere along the placed plane. Each 20 mm of movement along the dominant direction moves focus by one grid cell, clamped at the grid edge. A short tap with less than 10 mm of motion selects the focused cell when the finger lifts. The debug panel shows contact, swipe steps, tap count, and focus.
 
-The Clickwheel and Touchpad render as flat surfaces with no cylinder body. They use the five-finger hand placement, offset 15 mm downward from the fitted fingertip plane. Neither control needs a room scan or spatial data permission.
+The Clickwheel and Touchpad render as flat surfaces with no cylinder body. Their pose follows the four supporting fingertips, with smoothing. This approximates the local tangent of a curved surface where the fingers rest. Hand tracking alone cannot prove the fingers touch a physical surface or recover the surface away from the fingertips. No room scan, scene permission, or environment raycast is used. The debug panel reports `SURFACE FITTED` when the four fingertips are tracked.
+
+The META tab uses Meta's `XR_META_hand_tracking_microgestures` extension when available. With the right hand, swipe the thumb along the side of the index finger left/right/forward/backward to move focus by one cell; thumb tap selects. Forward maps to grid up and backward to grid down. The tab needs no surface placement. The debug panel reports extension availability and the latest recognized gesture.
 
 The dial is a 16 mm thick cylinder with a smoothly rounded edge and a lightweight procedural rough-metal shader. Hand geometry renders as a white rim. Live camera reflections were removed because they caused visible lag; the APK does not request headset camera access.
 
