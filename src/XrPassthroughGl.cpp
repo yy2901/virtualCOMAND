@@ -1112,6 +1112,7 @@ void Scene::Clear() {
     UiPose = OVR::Posef::Identity();
     dial.Clear();
     DialRadius = 0.055f;
+    HandleDragging = false;
 }
 
 void Scene::SetDebugText(const char* text) {
@@ -1506,8 +1507,8 @@ static void UploadUiTexture(Scene& scene) {
     }
     label(34, 379, scene.UiMode == 0
           ? "DIAL: TWO FINGERS TO TURN / LEFT PINCH: TAB"
-          : scene.UiMode == 1 ? "WHEEL: CIRCLE ANYWHERE / TAP TO SELECT"
-          : scene.UiMode == 2 ? "PAD: SWIPE ANYWHERE / TAP TO SELECT"
+          : scene.UiMode == 1 ? "WHEEL: PINCH HANDLE TO MOVE / TAP TO SELECT"
+          : scene.UiMode == 2 ? "PAD: PINCH HANDLE TO MOVE / TAP TO SELECT"
                               : "META: THUMB SWIPE / THUMB TAP TO SELECT",
           1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
@@ -1607,6 +1608,15 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
                 Matrix4f::Scaling(scene.DialRadius, 0.008f, scene.DialRadius);
             glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
+            GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
+        } else if (scene.dial.Active && (scene.UiMode == 1 || scene.UiMode == 2)) {
+            const float size = scene.HandleDragging ? 0.027f : 0.021f;
+            const Matrix4f handleModel = Matrix4f(scene.dial.Pose) *
+                Matrix4f::Translation(0, 0.025f, -scene.DialRadius * 0.95f) *
+                Matrix4f::Scaling(size, 0.010f, size);
+            GL(glUniformMatrix4fv(
+                prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                1, GL_TRUE, &handleModel.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
         GL(glBindVertexArray(0));

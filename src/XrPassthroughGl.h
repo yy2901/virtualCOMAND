@@ -159,6 +159,7 @@ struct Scene {
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
     TrackedController dial;
     float DialRadius;
+    bool HandleDragging;
 };
 
 struct AppRenderer {
