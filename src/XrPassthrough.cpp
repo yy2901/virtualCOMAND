@@ -1397,10 +1397,10 @@ int main() {
         }
         app.appRenderer.scene.UiPose = OvrFromXr(xfLocalFromHead);
         app.appRenderer.scene.UiPose.Translation +=
-            app.appRenderer.scene.UiPose.Rotation.Rotate(OVR::Vector3f(0, -0.50f, -0.85f));
+            app.appRenderer.scene.UiPose.Rotation.Rotate(OVR::Vector3f(0, 0, -1.2f));
         app.appRenderer.scene.DebugPose = OvrFromXr(xfLocalFromHead);
         app.appRenderer.scene.DebugPose.Translation +=
-            app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, 0.13f, -1.2f));
+            app.appRenderer.scene.DebugPose.Rotation.Rotate(OVR::Vector3f(0, 0.45f, -1.2f));
         char debugText[256];
         if (uiMode == 0) {
             snprintf(debugText, sizeof(debugText),
