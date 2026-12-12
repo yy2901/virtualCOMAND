@@ -23,12 +23,16 @@ sample_dir="$sdk_dir/Samples/XrSamples/XrPassthrough"
 rm -f "$sample_dir/Src/SceneSurface.cpp" "$sample_dir/Src/SceneSurface.h"
 rm -f "$sample_dir/Src/ClickwheelMath.h"
 rm -f "$sample_dir/Src/FingertipSurface.h" "$sample_dir/Src/DepthSurface.cpp" "$sample_dir/Src/DepthSurface.h"
+rm -f "$sample_dir/Src/DepthSnapper.cpp" "$sample_dir/Src/DepthSnapper.h"
 cp "$repo_dir/CMakeLists.txt" "$sample_dir/CMakeLists.txt"
 cp "$repo_dir"/src/* "$sample_dir/Src/"
 cp "$repo_dir/android/AndroidManifest.xml" "$repo_dir/android/build.gradle" \
   "$sample_dir/Projects/Android/"
 cp "$repo_dir/android/java/com/oculus/NativeActivity.java" \
   "$sample_dir/java/com/oculus/NativeActivity.java"
+mkdir -p "$sample_dir/res/raw"
+cp "$repo_dir/android/res/raw/focus_shift.mp3" "$sample_dir/res/raw/focus_shift.mp3"
+cp "$repo_dir/android/res/raw/click.mp3" "$sample_dir/res/raw/click.mp3"
 
 unity_android="/Applications/Unity/Hub/Editor/6000.6.10f1/PlaybackEngines/AndroidPlayer"
 export ANDROID_HOME="${ANDROID_HOME:-$unity_android/SDK}"

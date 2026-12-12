@@ -53,70 +53,24 @@ inline OVR::Posef LevelSurfacePose(const OVR::Posef& pose) {
     return Posef(Quatf::LookRotation(forward.Normalized(), normal), pose.Translation);
 }
 
-struct LeftHandMenuGesture {
-    XrTime stableSince = 0;
-    bool armed = true;
-
-    bool Update(const XrHandJointLocationsEXT& hand, const OVR::Vector3f& head,
-                const OVR::Vector3f& headForward, XrTime time,
-                XrTime holdDuration = 1000000000LL) {
-        using namespace OVR;
-        bool ready = hand.isActive != XR_FALSE;
-        constexpr XrHandJointEXT palmId = XR_HAND_JOINT_PALM_EXT;
-        if (ready) ready =
-            (hand.jointLocations[palmId].locationFlags &
-             (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) ==
-            (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
-        if (ready) {
-            const Posef palmPose = OvrFromXr(hand.jointLocations[palmId].pose);
-            const Vector3f toHead = head - palmPose.Translation;
-            const float distance = toHead.Length();
-            const Vector3f palmFront = palmPose.Rotation.Rotate(Vector3f(0, -1, 0));
-            ready = distance > 0.20f && distance < 0.85f &&
-                    palmFront.Dot(toHead / distance) > 0.65f &&
-                    headForward.Dot(-toHead / distance) > 0.35f;
-            constexpr XrHandJointEXT proximal[] = {
-                XR_HAND_JOINT_THUMB_PROXIMAL_EXT, XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
-                XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT, XR_HAND_JOINT_RING_PROXIMAL_EXT,
-                XR_HAND_JOINT_LITTLE_PROXIMAL_EXT};
-            constexpr XrHandJointEXT distal[] = {
-                XR_HAND_JOINT_THUMB_DISTAL_EXT, XR_HAND_JOINT_INDEX_DISTAL_EXT,
-                XR_HAND_JOINT_MIDDLE_DISTAL_EXT, XR_HAND_JOINT_RING_DISTAL_EXT,
-                XR_HAND_JOINT_LITTLE_DISTAL_EXT};
-            constexpr XrHandJointEXT tip[] = {
-                XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT,
-                XR_HAND_JOINT_MIDDLE_TIP_EXT, XR_HAND_JOINT_RING_TIP_EXT,
-                XR_HAND_JOINT_LITTLE_TIP_EXT};
-            for (int i = 0; ready && i < 5; ++i) {
-                if (!(hand.jointLocations[proximal[i]].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
-                    !(hand.jointLocations[distal[i]].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
-                    !(hand.jointLocations[tip[i]].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
-                    ready = false;
-                    break;
-                }
-                const Vector3f p = OvrFromXr(hand.jointLocations[proximal[i]].pose.position);
-                const Vector3f d = OvrFromXr(hand.jointLocations[distal[i]].pose.position);
-                const Vector3f t = OvrFromXr(hand.jointLocations[tip[i]].pose.position);
-                const Vector3f a = d - p, b = t - d;
-                ready = a.LengthSq() > 1e-6f && b.LengthSq() > 1e-6f &&
-                        a.Normalized().Dot(b.Normalized()) > (i == 0 ? 0.65f : 0.78f) &&
-                        (t - palmPose.Translation).Length() >
-                            (p - palmPose.Translation).Length() + (i == 0 ? 0.015f : 0.028f);
-            }
-        }
-        if (!ready) {
-            stableSince = 0;
-            armed = true;
-            return false;
-        }
-        if (!stableSince) stableSince = time;
-        if (armed && time - stableSince >= holdDuration) {
-            armed = false;
-            return true;
-        }
+inline bool LeftPalmFacesHead(const XrHandJointLocationsEXT& hand,
+                             const OVR::Vector3f& head,
+                             const OVR::Vector3f& headForward) {
+    using namespace OVR;
+    constexpr XrHandJointEXT palmId = XR_HAND_JOINT_PALM_EXT;
+    if (!hand.isActive ||
+        (hand.jointLocations[palmId].locationFlags &
+         (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) !=
+        (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
         return false;
-    }
-};
+    const Posef palmPose = OvrFromXr(hand.jointLocations[palmId].pose);
+    const Vector3f toHead = head - palmPose.Translation;
+    const float distance = toHead.Length();
+    if (distance < 0.20f || distance > 0.85f) return false;
+    const Vector3f palmFront = palmPose.Rotation.Rotate(Vector3f(0, -1, 0));
+    return palmFront.Dot(toHead / distance) > 0.65f &&
+           headForward.Dot(-toHead / distance) > 0.35f;
+}
 
 struct PalmSurface {
     bool tracked = false;
@@ -170,9 +124,55 @@ struct PalmSurface {
 
 struct HandleManipulator {
     bool dragging = false;
-    OVR::Posef startHand = OVR::Posef::Identity();
-    OVR::Posef startControl = OVR::Posef::Identity();
+    OVR::Posef lastTarget = OVR::Posef::Identity();
     OVR::Vector3f grabLocal;
+
+    void Reset() { dragging = false; }
+
+    bool Update(const XrHandJointLocationsEXT& hand, OVR::Posef& control,
+                const OVR::Vector3f& handleLocal) {
+        using namespace OVR;
+        constexpr XrHandJointEXT thumbId = XR_HAND_JOINT_THUMB_TIP_EXT;
+        constexpr XrHandJointEXT indexId = XR_HAND_JOINT_INDEX_TIP_EXT;
+        if (!hand.isActive ||
+            !(hand.jointLocations[thumbId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
+            !(hand.jointLocations[indexId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+            dragging = false;
+            return false;
+        }
+        const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
+        const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
+        const Vector3f pinch = (thumb + index) * 0.5f;
+        const float separation = (thumb - index).Length();
+        if (!dragging) {
+            if (separation > 0.025f ||
+                (pinch - Matrix4f(control).Transform(handleLocal)).Length() > 0.032f)
+                return false;
+            // Preserve the near-edge grab point in the surface plane. The
+            // tracked index joint is a sphere center; its radius reaches the
+            // physical surface beneath the finger.
+            grabLocal = Matrix4f(control).Inverted().Transform(index);
+            grabLocal.y = std::clamp(hand.jointLocations[indexId].radius,
+                                     0.004f, 0.015f);
+            dragging = true;
+        } else if (separation > 0.050f) {
+            dragging = false;
+            control = lastTarget;
+            return false;
+        }
+        const Quatf targetRotation = control.Rotation;
+        const Vector3f targetPosition = index - targetRotation.Rotate(grabLocal);
+        const Posef target(targetRotation, targetPosition);
+        lastTarget = target;
+        control = target;
+        return true;
+    }
+};
+
+struct OrientationHandle {
+    bool dragging = false;
+    OVR::Quatf startHand = OVR::Quatf();
+    OVR::Quatf startSurface = OVR::Quatf();
 
     void Reset() { dragging = false; }
 
@@ -186,34 +186,28 @@ struct HandleManipulator {
             !(hand.jointLocations[thumbId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
             !(hand.jointLocations[indexId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
             !(hand.jointLocations[palmId].locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
-            dragging = false;
+            Reset();
             return false;
         }
         const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
         const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
-        const Vector3f pinch = (thumb + index) * 0.5f;
         const float separation = (thumb - index).Length();
-        const Posef handPose = OvrFromXr(hand.jointLocations[palmId].pose);
+        const Vector3f pinch = (thumb + index) * 0.5f;
+        const Quatf handRotation = OvrFromXr(hand.jointLocations[palmId].pose.orientation);
         if (!dragging) {
             if (separation > 0.025f ||
-                (pinch - Matrix4f(control).Transform(handleLocal)).Length() > 0.065f)
+                (pinch - Matrix4f(control).Transform(handleLocal)).Length() > 0.030f)
                 return false;
-            startHand = handPose;
-            startControl = control;
-            grabLocal = Matrix4f(control).Inverted().Transform(pinch);
+            startHand = handRotation;
+            startSurface = control.Rotation;
             dragging = true;
         } else if (separation > 0.050f) {
-            dragging = false;
+            Reset();
             return false;
         }
-        const Quatf delta = handPose.Rotation * startHand.Rotation.Inverted();
-        const Quatf targetRotation = delta * startControl.Rotation;
-        const Vector3f targetPosition = pinch - targetRotation.Rotate(grabLocal);
-        const Posef target(targetRotation, targetPosition);
-        if ((control.Translation - targetPosition).Length() < 0.10f)
-            control = control.Lerp(target, 0.25f);
-        else
-            control = target;
+        const Quatf delta = handRotation * startHand.Inverted();
+        control.Rotation = LevelSurfacePose(
+            Posef(delta * startSurface, control.Translation)).Rotation;
         return true;
     }
 };
@@ -242,7 +236,7 @@ struct SurfaceResizer {
         const Vector3f tip = Matrix4f(control).Inverted().Transform((thumb + index) * 0.5f);
         if (!dragging) {
             const Vector3f knob(0, 0.025f, halfSize + 0.030f);
-            if (separation > 0.025f || (tip - knob).Length() > 0.040f)
+            if (separation > 0.025f || (tip - knob).Length() > 0.026f)
                 return false;
             startSize = halfSize;
             startTipZ = tip.z;

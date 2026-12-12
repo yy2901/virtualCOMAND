@@ -633,6 +633,12 @@ int main() {
 
     JNIEnv* Env;
     (*androidApp->activity->vm).AttachCurrentThread(&Env, nullptr);
+    jclass activityClass = Env->GetObjectClass(androidApp->activity->clazz);
+    const jmethodID playFocusSound =
+        Env->GetMethodID(activityClass, "playFocusSound", "()V");
+    const jmethodID playClickSound =
+        Env->GetMethodID(activityClass, "playClickSound", "()V");
+    Env->DeleteLocalRef(activityClass);
 
     // Note that AttachCurrentThread will reset the thread name.
     prctl(PR_SET_NAME, (long)"OVR::Main", 0, 0, 0);
@@ -931,14 +937,15 @@ int main() {
         OVR::Posef::Identity(), OVR::Posef::Identity(), OVR::Posef::Identity()};
     bool handlePlaced[3]{};
     PalmSurface leftPalmSurface;
-    LeftHandMenuGesture leftMenuGesture;
     HandleManipulator handleManipulator;
+    OrientationHandle orientationHandle;
     SurfaceResizer surfaceResizer;
     float handleSizes[2] = {0.038f, 0.038f};
     bool handleSizeInitialized[2]{};
     int uiFocus = 7;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
+    XrTime menuLastActivity = 0;
     bool leftPinchHeld = true;
     XrTime leftPinchReleasedSince = 0;
     int uiSelected = -1;
@@ -948,6 +955,7 @@ int main() {
     int previousRotationSteps = 0;
     int previousTilt = 0;
     int previousPressCount = 0;
+    int previousOriginalPressCount = 0;
     if (supportsHandMesh && !handMesh.Load(rightHandTracker, getHandMesh)) {
         ALOGE("Failed to load runtime hand mesh; hand joint input remains available");
     }
@@ -1256,6 +1264,7 @@ int main() {
         }
 
         if (app.SessionActive == false) {
+            orientationHandle.Reset();
             frameCount = -1;
             framesCyclePaused = 0;
             continue;
@@ -1325,15 +1334,15 @@ int main() {
                 leftHand.isActive = XR_FALSE;
         }
         leftPalmSurface.Update(leftHand, headPose.Translation);
-        if (leftMenuGesture.Update(leftHand, headPose.Translation,
-                headPose.Rotation.Rotate(OVR::Vector3f(0, 0, -1)),
-                frameState.predictedDisplayTime,
-                menuOpen ? 2000000000LL : 1000000000LL)) {
-            menuOpen = !menuOpen;
-            ALOGE("Hand mode menu %s", menuOpen ? "open" : "closed");
-            leftPinchHeld = true;
-            leftPinchReleasedSince = 0;
+        const bool leftPalmFacing = LeftPalmFacesHead(
+            leftHand, headPose.Translation,
+            headPose.Rotation.Rotate(OVR::Vector3f(0, 0, -1)));
+        if (menuOpen && (!leftPalmFacing ||
+            frameState.predictedDisplayTime - menuLastActivity > 1000000000LL)) {
+            menuOpen = false;
+            ALOGE("Hand mode menu auto-hide");
             handleManipulator.Reset();
+            orientationHandle.Reset();
             surfaceResizer.Reset();
             clickwheel.Reset();
             touchpad.Reset();
@@ -1344,7 +1353,7 @@ int main() {
         const bool leftPinchValid = leftHand.isActive &&
             (leftJoints[leftThumbId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
             (leftJoints[leftIndexId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-        if (menuOpen && leftPinchValid) {
+        if (leftPalmFacing && leftPinchValid) {
             const OVR::Vector3f thumb = OvrFromXr(leftJoints[leftThumbId].pose.position);
             const OVR::Vector3f index = OvrFromXr(leftJoints[leftIndexId].pose.position);
             const float distance = (thumb - index).Length();
@@ -1360,9 +1369,16 @@ int main() {
             }
             if (!leftPinchHeld && distance < 0.022f) {
                 leftPinchHeld = true;
-                mode = static_cast<SurfaceMode>((static_cast<int>(mode) + 1) % 8);
-                ALOGE("Mode selected %d", static_cast<int>(mode));
+                if (menuOpen) {
+                    mode = static_cast<SurfaceMode>((static_cast<int>(mode) + 1) % 8);
+                    ALOGE("Mode selected %d", static_cast<int>(mode));
+                } else {
+                    menuOpen = true;
+                    ALOGE("Hand mode menu open");
+                }
+                menuLastActivity = frameState.predictedDisplayTime;
                 handleManipulator.Reset();
+                orientationHandle.Reset();
                 surfaceResizer.Reset();
                 clickwheel.Reset();
                 touchpad.Reset();
@@ -1372,7 +1388,7 @@ int main() {
                     dialInput.rotationSteps : thinDialInput.rotationSteps;
                 previousPressCount = thinDialInput.pressCount;
             }
-        } else if (!menuOpen) {
+        } else if (!leftPinchValid || !leftPalmFacing) {
             leftPinchHeld = true;
             leftPinchReleasedSince = 0;
         }
@@ -1430,17 +1446,26 @@ int main() {
             handleSizes[family - 1] : palmRadius;
         OVR::Vector3f handleOffset(0, 0.025f,
             family == 0 ? -0.085f : -activeRadius * 0.95f);
+        const OVR::Vector3f orientHandleOffset(
+            activeRadius + 0.045f, 0.025f, 0);
         if (!menuOpen && family >= 0 && !palmMode && handlePlaced[family]) {
-            if (family >= 1 && surfaceResizer.Update(
+            if (handleManipulator.dragging) {
+                handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
+            } else if (orientationHandle.dragging) {
+                orientationHandle.Update(rightHand, handlePoses[family], orientHandleOffset);
+            } else if (surfaceResizer.dragging) {
+                surfaceResizer.Update(rightHand, handlePoses[family], handleSizes[family - 1]);
+            } else if (family >= 1 && surfaceResizer.Update(
                     rightHand, handlePoses[family], handleSizes[family - 1])) {
-                handleManipulator.Reset();
+            } else if (orientationHandle.Update(
+                    rightHand, handlePoses[family], orientHandleOffset)) {
             } else {
-                if (family == 0) surfaceResizer.Reset();
                 handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
             }
             handlePoses[family] = LevelSurfacePose(handlePoses[family]);
         } else {
             handleManipulator.Reset();
+            orientationHandle.Reset();
             surfaceResizer.Reset();
         }
         if (family >= 1 && !palmMode) activeRadius = handleSizes[family - 1];
@@ -1452,12 +1477,20 @@ int main() {
         const OVR::Posef controlPose = palmMode ? leftPalmSurface.pose :
             family >= 0 ? handlePoses[family] : OVR::Posef::Identity();
         const bool canInteract = !menuOpen && controlAvailable &&
-            !handleManipulator.dragging && !surfaceResizer.dragging;
+            !handleManipulator.dragging && !orientationHandle.dragging &&
+            !surfaceResizer.dragging;
 
+        const int focusBeforeInput = uiFocus;
+        const int clicksBeforeInput = uiClicks;
         if (mode == SurfaceMode::OriginalDial) {
             dialInput.Update(rightHand, frameState.predictedDisplayTime);
             const int delta = dialInput.rotationSteps - previousRotationSteps;
             if (!menuOpen && delta) uiFocus = (uiFocus + delta % 15 + 15) % 15;
+            if (!menuOpen && dialInput.pressCount > previousOriginalPressCount) {
+                uiSelected = uiFocus;
+                ++uiClicks;
+            }
+            previousOriginalPressCount = dialInput.pressCount;
             previousRotationSteps = dialInput.rotationSteps;
         } else if (IsDialMode(mode)) {
             thinDialInput.radius = activeRadius;
@@ -1513,6 +1546,12 @@ int main() {
             }
             if (gesture != Microgesture::None) ++microgestureCount;
         }
+#if defined(XR_USE_PLATFORM_ANDROID)
+        if (uiFocus != focusBeforeInput && playFocusSound)
+            Env->CallVoidMethod(androidApp->activity->clazz, playFocusSound);
+        if (uiClicks != clicksBeforeInput && playClickSound)
+            Env->CallVoidMethod(androidApp->activity->clazz, playClickSound);
+#endif
         handMesh.Update(rightHand);
         app.appRenderer.scene.UpdateHandMesh(
             handMesh.positions, handMesh.normals, handMesh.visible);
@@ -1530,9 +1569,12 @@ int main() {
         app.appRenderer.scene.SurfaceHalfLength = activeRadius;
         app.appRenderer.scene.HandleVisible = family >= 0 && !palmMode;
         app.appRenderer.scene.HandleDragging = handleManipulator.dragging;
+        app.appRenderer.scene.OrientationHandleVisible = family >= 0 && !palmMode;
+        app.appRenderer.scene.OrientationHandleDragging = orientationHandle.dragging;
         app.appRenderer.scene.ResizeHandleVisible = family >= 1 && !palmMode;
         app.appRenderer.scene.ResizeHandleDragging = surfaceResizer.dragging;
         app.appRenderer.scene.HandleOffset = handleOffset;
+        app.appRenderer.scene.OrientationHandleOffset = orientHandleOffset;
         app.appRenderer.scene.ResizeHandleOffset = resizeHandleOffset;
         app.appRenderer.scene.HandlePose = controlPose;
         if (IsDialMode(mode) || mode == SurfaceMode::OriginalDial) {
@@ -1566,29 +1608,32 @@ int main() {
                 dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
         } else if (IsDialMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "THIN DIAL / %s\nSURFACE %s\nHANDLE %s\nTHUMB+INDEX %s\nROTATE %+d STEPS\nTILT %d  PRESS %d\nFOCUS %02d SELECT %02d",
+                "THIN DIAL / %s\nSURFACE %s\nMOVE %s\nANGLE %s\nTHUMB+INDEX %s\nROTATE %+d STEPS\nTILT %d  PRESS %d\nFOCUS %02d SELECT %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
+                orientationHandle.dragging ? "DRAGGING" : "READY",
                 thinDialInput.touching ? "TOUCH" : "AWAY",
                 thinDialInput.rotationSteps, thinDialInput.tilt,
                 thinDialInput.pressCount, uiFocus + 1, uiSelected + 1);
         } else if (IsWheelMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "WHEEL / %s\nSURFACE %s\nHANDLE %s\nSIZE %.0fCM  RESIZE %s\nINDEX %s\nTURN %+d\nTAPS %d  FOCUS %02d",
+                "WHEEL / %s\nSURFACE %s\nMOVE %s\nANGLE %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d\nTAPS %d  FOCUS %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
-                activeRadius * 200.0f, surfaceResizer.dragging ? "YES" : "NO",
+                orientationHandle.dragging ? "DRAGGING" : "READY", activeRadius * 200.0f,
+                surfaceResizer.dragging ? "YES" : "NO",
                 clickwheel.contact ? "TOUCH" : "AWAY",
                 clickwheel.scrollSteps, clickwheel.clicks, uiFocus + 1);
         } else if (IsPadMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "PAD / %s\nSURFACE %s\nHANDLE %s\nSIZE %.0fCM  RESIZE %s\nINDEX %s\nSWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
+                "PAD / %s\nSURFACE %s\nMOVE %s\nANGLE %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nSWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
-                activeRadius * 200.0f, surfaceResizer.dragging ? "YES" : "NO",
+                orientationHandle.dragging ? "DRAGGING" : "READY", activeRadius * 200.0f,
+                surfaceResizer.dragging ? "YES" : "NO",
                 touchpad.contact ? "TOUCH" : "AWAY",
                 touchpad.horizontalSteps, touchpad.verticalSteps,
                 touchpad.taps, uiFocus + 1);

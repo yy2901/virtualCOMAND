@@ -1120,9 +1120,12 @@ void Scene::Clear() {
     SurfaceHalfLength = 0.040f;
     HandleDragging = false;
     HandleVisible = false;
+    OrientationHandleVisible = false;
+    OrientationHandleDragging = false;
     ResizeHandleVisible = false;
     ResizeHandleDragging = false;
     HandleOffset = OVR::Vector3f(0);
+    OrientationHandleOffset = OVR::Vector3f(0);
     ResizeHandleOffset = OVR::Vector3f(0);
     HandlePose = OVR::Posef::Identity();
 }
@@ -1660,7 +1663,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
         if (scene.dial.Active && scene.HandleVisible) {
-            const float size = scene.HandleDragging ? 0.027f : 0.021f;
+            const float size = scene.HandleDragging ? 0.015f : 0.012f;
             const Matrix4f handleModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.HandleOffset) *
                 Matrix4f::Scaling(size, 0.010f, size);
@@ -1669,8 +1672,17 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
                 1, GL_TRUE, &handleModel.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
+        if (scene.dial.Active && scene.OrientationHandleVisible) {
+            const float size = scene.OrientationHandleDragging ? 0.014f : 0.011f;
+            const Matrix4f orientationModel = Matrix4f(scene.HandlePose) *
+                Matrix4f::Translation(scene.OrientationHandleOffset) *
+                Matrix4f::Scaling(size, 0.015f, size);
+            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                1, GL_TRUE, &orientationModel.M[0][0]));
+            GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
+        }
         if (scene.dial.Active && scene.ResizeHandleVisible) {
-            const float size = scene.ResizeHandleDragging ? 0.019f : 0.015f;
+            const float size = scene.ResizeHandleDragging ? 0.012f : 0.009f;
             const Matrix4f resizeModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.ResizeHandleOffset) *
                 Matrix4f::Scaling(size, 0.010f, size);

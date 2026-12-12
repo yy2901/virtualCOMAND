@@ -168,9 +168,12 @@ struct Scene {
     float SurfaceHalfLength;
     bool HandleDragging;
     bool HandleVisible;
+    bool OrientationHandleVisible;
+    bool OrientationHandleDragging;
     bool ResizeHandleVisible;
     bool ResizeHandleDragging;
     OVR::Vector3f HandleOffset;
+    OVR::Vector3f OrientationHandleOffset;
     OVR::Vector3f ResizeHandleOffset;
     OVR::Posef HandlePose;
 };

@@ -20,4 +20,47 @@
 package com.oculus;
 
 public class NativeActivity extends android.app.NativeActivity {
+    private android.media.SoundPool focusSoundPool;
+    private int focusSoundId;
+    private volatile boolean focusSoundReady;
+    private int clickSoundId;
+    private volatile boolean clickSoundReady;
+
+    @Override
+    protected void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        android.media.AudioAttributes attributes = new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        focusSoundPool = new android.media.SoundPool.Builder()
+            .setMaxStreams(4).setAudioAttributes(attributes).build();
+        focusSoundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
+            if (sampleId == focusSoundId && status == 0) focusSoundReady = true;
+            if (sampleId == clickSoundId && status == 0) clickSoundReady = true;
+        });
+        focusSoundId = focusSoundPool.load(this,
+            com.virtualcomand.nativeopenxr.R.raw.focus_shift, 1);
+        clickSoundId = focusSoundPool.load(this,
+            com.virtualcomand.nativeopenxr.R.raw.click, 1);
+    }
+
+    public void playFocusSound() {
+        if (focusSoundReady && focusSoundPool != null)
+            focusSoundPool.play(focusSoundId, 0.65f, 0.65f, 1, 0, 1.0f);
+    }
+
+    public void playClickSound() {
+        if (clickSoundReady && focusSoundPool != null)
+            focusSoundPool.play(clickSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
+    }
+
+    @Override
+    protected void onDestroy() {
+        focusSoundReady = false;
+        clickSoundReady = false;
+        if (focusSoundPool != null) focusSoundPool.release();
+        focusSoundPool = null;
+        super.onDestroy();
+    }
 }
