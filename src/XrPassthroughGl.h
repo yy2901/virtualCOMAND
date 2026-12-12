@@ -118,7 +118,7 @@ struct Scene {
     void SetDebugText(const char* text);
     void SetUiFocus(int focus);
     void SetUiMode(int mode);
-    void SetMenuState(bool open, int hover);
+    void SetMenuState(bool open);
     void SetUiSelection(int selected, int clicks);
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
     void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
@@ -155,7 +155,6 @@ struct Scene {
     int UiFocus;
     int UiMode;
     bool MenuOpen;
-    int MenuHover;
     int UiSelected;
     int UiClicks;
     OVR::Posef DebugPose;
@@ -169,7 +168,10 @@ struct Scene {
     float SurfaceHalfLength;
     bool HandleDragging;
     bool HandleVisible;
+    bool ResizeHandleVisible;
+    bool ResizeHandleDragging;
     OVR::Vector3f HandleOffset;
+    OVR::Vector3f ResizeHandleOffset;
     OVR::Posef HandlePose;
 };
 

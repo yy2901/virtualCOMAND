@@ -1109,7 +1109,6 @@ void Scene::Clear() {
     UiFocus = 7;
     UiMode = 0;
     MenuOpen = false;
-    MenuHover = -1;
     UiSelected = -1;
     UiClicks = 0;
     DebugPose = OVR::Posef::Identity();
@@ -1121,7 +1120,10 @@ void Scene::Clear() {
     SurfaceHalfLength = 0.040f;
     HandleDragging = false;
     HandleVisible = false;
+    ResizeHandleVisible = false;
+    ResizeHandleDragging = false;
     HandleOffset = OVR::Vector3f(0);
+    ResizeHandleOffset = OVR::Vector3f(0);
     HandlePose = OVR::Posef::Identity();
 }
 
@@ -1145,10 +1147,9 @@ void Scene::SetUiMode(int mode) {
     MenuDirty = true;
 }
 
-void Scene::SetMenuState(bool open, int hover) {
-    if (MenuOpen == open && MenuHover == hover) return;
+void Scene::SetMenuState(bool open) {
+    if (MenuOpen == open) return;
     MenuOpen = open;
-    MenuHover = hover;
     MenuDirty = true;
 }
 
@@ -1504,15 +1505,14 @@ static void UploadUiTexture(Scene& scene, bool menu) {
         for (int mode = 0; mode < 8; ++mode) {
             const int col = mode % 2, row = mode / 2;
             const int x = col ? 330 : 30, y = 12 + row * 96;
-            const bool hovered = scene.MenuHover == mode;
             const bool selected = scene.UiMode == mode;
             rect(x, y, x + 280, y + 78,
-                 hovered ? 57 : selected ? 35 : 22,
-                 hovered ? 168 : selected ? 102 : 51,
-                 hovered ? 167 : selected ? 121 : 68, 255);
+                 selected ? 57 : 22,
+                 selected ? 168 : 51,
+                 selected ? 167 : 68, 255);
             rect(x + 4, y + 4, x + 276, y + 74, 13, 35, 48, 255);
             label(x + 20, y + 31, menuLabels[mode], 2,
-                  hovered ? 255 : 196, hovered ? 255 : 220, 233);
+                  selected ? 255 : 196, selected ? 255 : 220, 233);
         }
         GL(glBindTexture(GL_TEXTURE_2D, scene.MenuTexture));
         GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
@@ -1667,6 +1667,15 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             GL(glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &handleModel.M[0][0]));
+            GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
+        }
+        if (scene.dial.Active && scene.ResizeHandleVisible) {
+            const float size = scene.ResizeHandleDragging ? 0.019f : 0.015f;
+            const Matrix4f resizeModel = Matrix4f(scene.HandlePose) *
+                Matrix4f::Translation(scene.ResizeHandleOffset) *
+                Matrix4f::Scaling(size, 0.010f, size);
+            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                1, GL_TRUE, &resizeModel.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
         GL(glBindVertexArray(0));

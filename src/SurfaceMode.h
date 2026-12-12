@@ -34,9 +34,20 @@ inline bool IsPadMode(SurfaceMode mode) {
 inline OVR::Posef LevelSurfacePose(const OVR::Posef& pose) {
     using namespace OVR;
     const Vector3f normal = pose.Rotation.Rotate(Vector3f(0, 1, 0));
-    Vector3f forward = Vector3f(0, 1, 0) - normal * normal.y;
-    if (forward.LengthSq() < 0.04f)
-        forward = pose.Rotation.Rotate(Vector3f(0, 0, 1));
+    // LookRotation maps local -Z to forward. Reusing local +Z here would
+    // invert the pose on every frame when the surface is nearly horizontal.
+    const Vector3f previousForward = pose.Rotation.Rotate(Vector3f(0, 0, -1));
+    Vector3f levelForward = Vector3f(0, 1, 0) - normal * normal.y;
+    const float levelStrength = std::clamp(
+        (levelForward.LengthSq() - 0.02f) / 0.14f, 0.0f, 1.0f);
+    if (levelForward.LengthSq() > 1e-6f) {
+        levelForward = levelForward.Normalized();
+        if (levelForward.Dot(previousForward) < 0.0f) levelForward = -levelForward;
+    } else {
+        levelForward = previousForward;
+    }
+    Vector3f forward = previousForward * (1.0f - levelStrength) +
+                       levelForward * levelStrength;
     forward -= normal * forward.Dot(normal);
     if (forward.LengthSq() < 1e-6f) return pose;
     return Posef(Quatf::LookRotation(forward.Normalized(), normal), pose.Translation);
@@ -47,7 +58,8 @@ struct LeftHandMenuGesture {
     bool armed = true;
 
     bool Update(const XrHandJointLocationsEXT& hand, const OVR::Vector3f& head,
-                const OVR::Vector3f& headForward, XrTime time) {
+                const OVR::Vector3f& headForward, XrTime time,
+                XrTime holdDuration = 1000000000LL) {
         using namespace OVR;
         bool ready = hand.isActive != XR_FALSE;
         constexpr XrHandJointEXT palmId = XR_HAND_JOINT_PALM_EXT;
@@ -98,7 +110,7 @@ struct LeftHandMenuGesture {
             return false;
         }
         if (!stableSince) stableSince = time;
-        if (armed && time - stableSince >= 1000000000LL) {
+        if (armed && time - stableSince >= holdDuration) {
             armed = false;
             return true;
         }
@@ -199,9 +211,49 @@ struct HandleManipulator {
         const Vector3f targetPosition = pinch - targetRotation.Rotate(grabLocal);
         const Posef target(targetRotation, targetPosition);
         if ((control.Translation - targetPosition).Length() < 0.10f)
-            control = control.Lerp(target, 0.55f);
+            control = control.Lerp(target, 0.25f);
         else
             control = target;
+        return true;
+    }
+};
+
+struct SurfaceResizer {
+    bool dragging = false;
+    float startSize = 0.0f;
+    float startTipZ = 0.0f;
+
+    void Reset() { dragging = false; }
+
+    bool Update(const XrHandJointLocationsEXT& hand, const OVR::Posef& control,
+                float& halfSize) {
+        using namespace OVR;
+        constexpr XrHandJointEXT thumbId = XR_HAND_JOINT_THUMB_TIP_EXT;
+        constexpr XrHandJointEXT indexId = XR_HAND_JOINT_INDEX_TIP_EXT;
+        if (!hand.isActive ||
+            !(hand.jointLocations[thumbId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
+            !(hand.jointLocations[indexId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+            Reset();
+            return false;
+        }
+        const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
+        const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
+        const float separation = (thumb - index).Length();
+        const Vector3f tip = Matrix4f(control).Inverted().Transform((thumb + index) * 0.5f);
+        if (!dragging) {
+            const Vector3f knob(0, 0.025f, halfSize + 0.030f);
+            if (separation > 0.025f || (tip - knob).Length() > 0.040f)
+                return false;
+            startSize = halfSize;
+            startTipZ = tip.z;
+            dragging = true;
+        } else if (separation > 0.050f) {
+            Reset();
+            return false;
+        }
+        const float target = std::clamp(startSize + tip.z - startTipZ, 0.025f, 0.20f);
+        if (std::fabs(target - halfSize) > 0.002f)
+            halfSize = halfSize * 0.75f + target * 0.25f;
         return true;
     }
 };
