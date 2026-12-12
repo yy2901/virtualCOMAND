@@ -1,69 +1,69 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
-// Tracks curvature of a fingertip path, independent of where the circle is drawn.
+// Measures fingertip rotation around the visible wheel center. Local +Z is
+// the top, so moving from +Z toward +X is clockwise/next.
 class PlanarTurn {
 public:
     void Reset() {
         hasPoint = false;
-        hasSegment = false;
         remainingDegrees = 0.0f;
-        travel = 0.0f;
-        turnSign = 0;
+        arcTravel = 0.0f;
     }
 
-    int Update(float x, float z) {
+    int Update(float x, float z, float wheelRadius) {
+        const float distanceFromCenter = std::hypot(x, z);
+        if (distanceFromCenter < std::max(0.015f, wheelRadius * 0.35f)) {
+            Reset();
+            return 0;
+        }
+        const float angle = std::atan2(x, z);
         if (!hasPoint) {
             lastX = x;
             lastZ = z;
+            lastAngle = angle;
             hasPoint = true;
             return 0;
         }
-        const float dx = x - lastX, dz = z - lastZ;
-        if (std::hypot(dx, dz) < 0.006f) return 0;
+        const float travel = std::hypot(x - lastX, z - lastZ);
+        if (travel < 0.003f) return 0;
+        const float delta = std::atan2(
+            std::sin(angle - lastAngle), std::cos(angle - lastAngle)) * 57.2957795f;
         lastX = x;
         lastZ = z;
-        int steps = 0;
-        if (hasSegment) {
-            const float cross = segmentX * dz - segmentZ * dx;
-            const float dot = segmentX * dx + segmentZ * dz;
-            const float angle = std::atan2(cross, dot) * 57.2957795f;
-            if (std::fabs(angle) <= 75.0f) {
-                const int sign = angle > 4.0f ? 1 : angle < -4.0f ? -1 : 0;
-                if (sign != 0 && turnSign != 0 && sign != turnSign) {
-                    remainingDegrees = 0.0f;
-                    travel = 0.0f;
-                }
-                if (sign != 0) turnSign = sign;
-                travel += std::hypot(dx, dz);
-                remainingDegrees += angle;
-                while (travel >= 0.025f && remainingDegrees >= 30.0f) {
-                    ++steps;
-                    remainingDegrees -= 30.0f;
-                }
-                while (travel >= 0.025f && remainingDegrees <= -30.0f) {
-                    --steps;
-                    remainingDegrees += 30.0f;
-                }
-            } else {
-                remainingDegrees = 0.0f;
-                travel = 0.0f;
-                turnSign = 0;
-            }
+        lastAngle = angle;
+        if (travel > 0.030f || std::fabs(delta) > 25.0f) {
+            remainingDegrees = 0.0f;
+            arcTravel = 0.0f;
+            return 0;
         }
-        segmentX = dx;
-        segmentZ = dz;
-        hasSegment = true;
-        return steps;
+        if ((remainingDegrees > 0.0f && delta < -2.0f) ||
+            (remainingDegrees < 0.0f && delta > 2.0f)) {
+            remainingDegrees = 0.0f;
+            arcTravel = 0.0f;
+        }
+        remainingDegrees += delta;
+        arcTravel += travel;
+        if (arcTravel < 0.018f) return 0;
+        if (remainingDegrees >= 30.0f) {
+            remainingDegrees -= 30.0f;
+            arcTravel = 0.0f;
+            return 1;
+        }
+        if (remainingDegrees <= -30.0f) {
+            remainingDegrees += 30.0f;
+            arcTravel = 0.0f;
+            return -1;
+        }
+        return 0;
     }
 
 private:
     bool hasPoint = false;
-    bool hasSegment = false;
     float lastX = 0.0f, lastZ = 0.0f;
-    float segmentX = 0.0f, segmentZ = 0.0f;
+    float lastAngle = 0.0f;
     float remainingDegrees = 0.0f;
-    float travel = 0.0f;
-    int turnSign = 0;
+    float arcTravel = 0.0f;
 };

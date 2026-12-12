@@ -10,7 +10,7 @@ void TouchpadInput::Reset() {
     verticalSteps = 0;
     moved = false;
     armed = true;
-    tapEligible = tapCommitted = false;
+    tapEligible = false;
     maxTravel = 0.0f;
     touchStart = 0;
 }
@@ -38,7 +38,6 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         // Crossing the square edge or underside cancels the stroke.
         contact = false;
         tapEligible = false;
-        tapCommitted = false;
         moved = false;
         touchStart = 0;
         return;
@@ -52,7 +51,6 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         maxTravel = 0.0f;
         moved = false;
         tapEligible = armed;
-        tapCommitted = false;
         armed = false;
         touchStart = time;
     } else if (touching) {
@@ -72,17 +70,12 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
             stepZ = local.z;
             moved = true;
         }
-        if (tapEligible && !tapCommitted && !moved &&
-            maxTravel < 0.008f && time - touchStart >= 70000000LL) {
-            tapped = tapCommitted = true;
-            ++taps;
-        }
     } else if (contact) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
         const XrTime duration = time - touchStart;
-        if (tapEligible && !tapCommitted && !moved && maxTravel < 0.010f &&
-            duration >= 30000000LL && duration <= 350000000LL) {
+        if (tapEligible && !moved && maxTravel < 0.006f &&
+            duration >= 30000000LL && duration <= 250000000LL) {
             tapped = true;
             ++taps;
         }

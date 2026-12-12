@@ -20,7 +20,6 @@ private:
     bool moved = false;
     bool armed = false;
     bool tapEligible = false;
-    bool tapCommitted = false;
     float startX = 0.0f;
     float startZ = 0.0f;
     float stepX = 0.0f;

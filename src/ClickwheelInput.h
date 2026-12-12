@@ -21,7 +21,6 @@ private:
     bool scrolled = false;
     bool armed = false;
     bool tapEligible = false;
-    bool tapCommitted = false;
     float startX = 0.0f, startZ = 0.0f;
     float maxTravel = 0.0f;
     XrTime touchStart = 0;
