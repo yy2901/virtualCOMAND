@@ -1365,8 +1365,8 @@ void Scene::Create() {
             const float dx = (x - 127.5f) / 127.5f;
             const float dz = (127.5f - y) / 127.5f;
             const float r = std::hypot(dx, dz);
-            if (r > 0.82f) continue;
-            const bool border = std::fabs(r - 0.80f) < 0.015f;
+            if (r > 1.0f) continue;
+            const bool border = r > 0.975f;
             const bool innerGuide = std::fabs(r - 0.47f) < 0.010f;
             wheelPixel(x, y,
                 border ? 116 : innerGuide ? 56 : 22,
@@ -1387,10 +1387,7 @@ void Scene::Create() {
     for (int y = 0; y < 256; ++y) {
         for (int x = 0; x < 256; ++x) {
             const int edge = std::min({x, y, 255 - x, 255 - y});
-            if (edge < 14 || (x < 25 && y < 25) ||
-                (x > 230 && y < 25) || (x < 25 && y > 230) ||
-                (x > 230 && y > 230)) continue;
-            const bool rim = edge < 20;
+            const bool rim = edge < 5;
             const bool guide = std::abs(x - 128) < 2 || std::abs(y - 128) < 2;
             const int i = (y * 256 + x) * 4;
             padPixels[i] = rim ? 100 : guide ? 54 : 21;

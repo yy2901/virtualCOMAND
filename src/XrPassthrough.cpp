@@ -1475,7 +1475,6 @@ int main() {
             } else {
                 handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
             }
-            handlePoses[family] = LevelSurfacePose(handlePoses[family]);
             if (wasMoving && !handleManipulator.dragging) {
                 rig->masterTouched = true;
             }
@@ -1607,10 +1606,19 @@ int main() {
         app.appRenderer.scene.ThirdHandleDragging = thirdHandle.dragging;
         app.appRenderer.scene.ResizeHandleVisible = family >= 0 && !palmMode;
         app.appRenderer.scene.ResizeHandleDragging = surfaceResizer.dragging;
-        app.appRenderer.scene.HandleOffset = handleOffset;
-        app.appRenderer.scene.ThirdHandleOffset = rig ? rig->SlaveLocal() : OVR::Vector3f(0);
-        app.appRenderer.scene.ResizeHandleOffset = rig ? rig->sizeLocal : OVR::Vector3f(0);
-        app.appRenderer.scene.HandlePose = family >= 0 ? handlePoses[family] : controlPose;
+        // Draw all three boxes in the fitted surface frame while preserving
+        // their world-space contact points in the master/size/slave hierarchy.
+        app.appRenderer.scene.HandlePose = controlPose;
+        if (rig && !palmMode) {
+            const OVR::Matrix4f root(handlePoses[family]);
+            const OVR::Matrix4f surfaceInverse = OVR::Matrix4f(controlPose).Inverted();
+            app.appRenderer.scene.HandleOffset = surfaceInverse.Transform(
+                root.Transform(rig->masterLocal));
+            app.appRenderer.scene.ResizeHandleOffset = surfaceInverse.Transform(
+                root.Transform(rig->sizeLocal));
+            app.appRenderer.scene.ThirdHandleOffset = surfaceInverse.Transform(
+                root.Transform(rig->SlaveLocal()));
+        }
         if (IsDialMode(mode) || mode == SurfaceMode::OriginalDial) {
             const float degrees = mode == SurfaceMode::OriginalDial ?
                 dialInput.rotationDegrees : thinDialInput.rotationDegrees;

@@ -118,6 +118,16 @@ struct PalmSurface {
     }
 };
 
+inline float FingertipSurfaceGap(const XrHandJointLocationsEXT& hand,
+                                 const OVR::Vector3f& thumb,
+                                 const OVR::Vector3f& index) {
+    const float thumbRadius = std::clamp(
+        hand.jointLocations[XR_HAND_JOINT_THUMB_TIP_EXT].radius, 0.004f, 0.012f);
+    const float indexRadius = std::clamp(
+        hand.jointLocations[XR_HAND_JOINT_INDEX_TIP_EXT].radius, 0.004f, 0.012f);
+    return (thumb - index).Length() - thumbRadius - indexRadius;
+}
+
 struct HandleManipulator {
     bool dragging = false;
     OVR::Quatf startHand = OVR::Quatf();
@@ -143,10 +153,10 @@ struct HandleManipulator {
         const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
         const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
         const Vector3f pinch = (thumb + index) * 0.5f;
-        const float separation = (thumb - index).Length();
+        const float gap = FingertipSurfaceGap(hand, thumb, index);
         const Quatf handRotation = OvrFromXr(hand.jointLocations[palmId].pose.orientation);
         if (!dragging) {
-            if (separation > 0.025f ||
+            if (gap > 0.004f ||
                 (pinch - Matrix4f(control).Transform(handleLocal)).Length() > 0.032f)
                 return false;
             // Pin the master handle's base exactly to the tracked index tip.
@@ -154,14 +164,13 @@ struct HandleManipulator {
             startHand = handRotation;
             startSurface = control.Rotation;
             dragging = true;
-        } else if (separation > 0.050f) {
+        } else if (gap > 0.010f) {
             dragging = false;
             control = lastTarget;
             return false;
         }
         const Quatf delta = handRotation * startHand.Inverted();
-        const Quatf targetRotation = LevelSurfacePose(
-            Posef(delta * startSurface, control.Translation)).Rotation;
+        const Quatf targetRotation = delta * startSurface;
         const Vector3f targetPosition = index - targetRotation.Rotate(grabLocal);
         const Posef target(targetRotation, targetPosition);
         lastTarget = target;
@@ -189,14 +198,14 @@ struct PlanePointHandle {
         }
         const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
         const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
-        const float separation = (thumb - index).Length();
+        const float gap = FingertipSurfaceGap(hand, thumb, index);
         const Vector3f pinch = (thumb + index) * 0.5f;
         if (!dragging) {
-            if (separation > 0.025f ||
+            if (gap > 0.004f ||
                 (pinch - Matrix4f(control).Transform(handleLocal)).Length() > 0.030f)
                 return false;
             dragging = true;
-        } else if (separation > 0.050f) {
+        } else if (gap > 0.010f) {
             Reset();
             return false;
         }
@@ -236,6 +245,9 @@ struct HandlePlaneRig {
         const Vector3f ab = b - a;
         const float span = ab.Length();
         if (span < 0.010f) return;
+        // Master and size define the two opposite edge points and the fixed
+        // in-plane forward axis. The slave may tilt the normal around this
+        // axis, but cannot introduce rotation about the surface normal.
         const Vector3f forward = (a - b) / span;
         const Vector3f oldNormal = surface.Rotation.Rotate(Vector3f(0, 1, 0));
         Vector3f normal = oldNormal;
@@ -282,13 +294,13 @@ struct SurfaceResizer {
         const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
         const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
         tip = index;
-        const float separation = (thumb - index).Length();
+        const float gap = FingertipSurfaceGap(hand, thumb, index);
         const Vector3f localPinch = Matrix4f(control).Inverted().Transform((thumb + index) * 0.5f);
         if (!dragging) {
-            if (separation > 0.025f || (localPinch - handleLocal).Length() > 0.026f)
+            if (gap > 0.004f || (localPinch - handleLocal).Length() > 0.026f)
                 return false;
             dragging = true;
-        } else if (separation > 0.050f) {
+        } else if (gap > 0.010f) {
             Reset();
             return false;
         }
