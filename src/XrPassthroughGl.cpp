@@ -406,6 +406,64 @@ void Geometry::CreateCylinder() {
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 }
 
+void Geometry::CreateHemisphere() {
+    struct Vertex {
+        float position[3];
+        float normal[3];
+        unsigned char color[4];
+    };
+    constexpr int segments = 32;
+    constexpr int rings = 12;
+    constexpr float tau = 6.28318530718f;
+    const unsigned char silver[4] = {175, 185, 195, 255};
+    std::vector<Vertex> vertices;
+    std::vector<uint16_t> indices;
+    vertices.reserve(1 + (rings + 1) * segments);
+    vertices.push_back({{0, 0, 0}, {0, -1, 0},
+        {silver[0], silver[1], silver[2], silver[3]}});
+    for (int ring = 0; ring <= rings; ++ring) {
+        const float elevation = (1.57079632679f * ring) / rings;
+        const float radius = std::cos(elevation);
+        const float y = std::sin(elevation);
+        for (int i = 0; i < segments; ++i) {
+            const float angle = tau * i / segments;
+            const float x = radius * std::cos(angle);
+            const float z = radius * std::sin(angle);
+            vertices.push_back({{x, y, z}, {x, y, z},
+                {silver[0], silver[1], silver[2], silver[3]}});
+        }
+    }
+    for (int i = 0; i < segments; ++i) {
+        const uint16_t a = static_cast<uint16_t>(1 + i);
+        const uint16_t b = static_cast<uint16_t>(1 + (i + 1) % segments);
+        indices.insert(indices.end(), {0, b, a});
+        for (int ring = 0; ring < rings; ++ring) {
+            const uint16_t lowerA = static_cast<uint16_t>(1 + ring * segments + i);
+            const uint16_t lowerB = static_cast<uint16_t>(1 + ring * segments + (i + 1) % segments);
+            const uint16_t upperA = static_cast<uint16_t>(lowerA + segments);
+            const uint16_t upperB = static_cast<uint16_t>(lowerB + segments);
+            indices.insert(indices.end(), {lowerA, lowerB, upperA,
+                lowerB, upperB, upperA});
+        }
+    }
+    VertexCount = static_cast<int>(vertices.size());
+    IndexCount = static_cast<int>(indices.size());
+    VertexAttribs[0] = {VERTEX_ATTRIBUTE_LOCATION_POSITION, 3, GL_FLOAT, GL_FALSE,
+        sizeof(Vertex), (void*)offsetof(Vertex, position)};
+    VertexAttribs[1] = {VERTEX_ATTRIBUTE_LOCATION_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
+        sizeof(Vertex), (void*)offsetof(Vertex, color)};
+    VertexAttribs[2] = {VERTEX_ATTRIBUTE_LOCATION_NORMAL, 3, GL_FLOAT, GL_FALSE,
+        sizeof(Vertex), (void*)offsetof(Vertex, normal)};
+    GL(glGenBuffers(1, &VertexBuffer));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer));
+    GL(glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STATIC_DRAW));
+    GL(glGenBuffers(1, &IndexBuffer));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBuffer));
+    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint16_t), indices.data(), GL_STATIC_DRAW));
+    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
+}
+
 void Geometry::CreateWheelQuad() {
     struct Vertex { float position[3]; float uv[2]; };
     const Vertex vertices[4] = {
@@ -1091,6 +1149,7 @@ void Scene::Clear() {
     HandOutlineProgram.Clear();
     Box.Clear();
     Cylinder.Clear();
+    HandleHemisphere.Clear();
     HandMesh.Clear();
     HandVisible = false;
     CircleProgram.Clear();
@@ -1120,12 +1179,12 @@ void Scene::Clear() {
     SurfaceHalfLength = 0.040f;
     HandleDragging = false;
     HandleVisible = false;
-    OrientationHandleVisible = false;
-    OrientationHandleDragging = false;
+    ThirdHandleVisible = false;
+    ThirdHandleDragging = false;
     ResizeHandleVisible = false;
     ResizeHandleDragging = false;
     HandleOffset = OVR::Vector3f(0);
-    OrientationHandleOffset = OVR::Vector3f(0);
+    ThirdHandleOffset = OVR::Vector3f(0);
     ResizeHandleOffset = OVR::Vector3f(0);
     HandlePose = OVR::Posef::Identity();
 }
@@ -1190,6 +1249,7 @@ void Scene::CreateVAOs() {
         // Box
         Box.CreateVAO();
         Cylinder.CreateVAO();
+        HandleHemisphere.CreateVAO();
         DebugQuad.CreateVAO();
         WheelQuad.CreateVAO();
 
@@ -1203,6 +1263,7 @@ void Scene::DestroyVAOs() {
         Axes.DestroyVAO();
         Box.DestroyVAO();
         Cylinder.DestroyVAO();
+        HandleHemisphere.DestroyVAO();
         if (HandMesh.VertexArrayObject != 0) HandMesh.DestroyVAO();
         DebugQuad.DestroyVAO();
         WheelQuad.DestroyVAO();
@@ -1248,6 +1309,7 @@ void Scene::Create() {
     }
     Box.CreateBox();
     Cylinder.CreateCylinder();
+    HandleHemisphere.CreateHemisphere();
     WheelQuad.CreateWheelQuad();
 
     // Circle
@@ -1377,6 +1439,7 @@ void Scene::Destroy() {
     HandOutlineProgram.Destroy();
     Box.Destroy();
     Cylinder.Destroy();
+    HandleHemisphere.Destroy();
     if (HandMesh.VertexBuffer != 0) HandMesh.Destroy();
     CircleProgram.Destroy();
     DebugProgram.Destroy();
@@ -1662,33 +1725,35 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
+        auto& handleGeo = scene.HandleHemisphere;
+        GL(glBindVertexArray(handleGeo.VertexArrayObject));
         if (scene.dial.Active && scene.HandleVisible) {
             const float size = scene.HandleDragging ? 0.015f : 0.012f;
             const Matrix4f handleModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.HandleOffset) *
-                Matrix4f::Scaling(size, 0.010f, size);
+                Matrix4f::Scaling(size);
             GL(glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &handleModel.M[0][0]));
-            GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
+            GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
-        if (scene.dial.Active && scene.OrientationHandleVisible) {
-            const float size = scene.OrientationHandleDragging ? 0.014f : 0.011f;
-            const Matrix4f orientationModel = Matrix4f(scene.HandlePose) *
-                Matrix4f::Translation(scene.OrientationHandleOffset) *
-                Matrix4f::Scaling(size, 0.015f, size);
+        if (scene.dial.Active && scene.ThirdHandleVisible) {
+            const float size = scene.ThirdHandleDragging ? 0.014f : 0.011f;
+            const Matrix4f thirdModel = Matrix4f(scene.HandlePose) *
+                Matrix4f::Translation(scene.ThirdHandleOffset) *
+                Matrix4f::Scaling(size);
             GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-                1, GL_TRUE, &orientationModel.M[0][0]));
-            GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
+                1, GL_TRUE, &thirdModel.M[0][0]));
+            GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
         if (scene.dial.Active && scene.ResizeHandleVisible) {
-            const float size = scene.ResizeHandleDragging ? 0.012f : 0.009f;
+            const float size = scene.ResizeHandleDragging ? 0.010f : 0.007f;
             const Matrix4f resizeModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.ResizeHandleOffset) *
-                Matrix4f::Scaling(size, 0.010f, size);
+                Matrix4f::Scaling(size);
             GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &resizeModel.M[0][0]));
-            GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
+            GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));

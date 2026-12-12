@@ -938,10 +938,12 @@ int main() {
     bool handlePlaced[3]{};
     PalmSurface leftPalmSurface;
     HandleManipulator handleManipulator;
-    OrientationHandle orientationHandle;
+    PlanePointHandle thirdHandle;
     SurfaceResizer surfaceResizer;
-    float handleSizes[2] = {0.038f, 0.038f};
-    bool handleSizeInitialized[2]{};
+    SurfacePlaneAnchors planeAnchors[3];
+    bool planeFitted[3]{};
+    float handleSizes[3] = {0.038f, 0.038f, 0.038f};
+    bool handleSizeInitialized[3]{};
     int uiFocus = 7;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
@@ -1264,7 +1266,7 @@ int main() {
         }
 
         if (app.SessionActive == false) {
-            orientationHandle.Reset();
+            thirdHandle.Reset();
             frameCount = -1;
             framesCyclePaused = 0;
             continue;
@@ -1342,7 +1344,7 @@ int main() {
             menuOpen = false;
             ALOGE("Hand mode menu auto-hide");
             handleManipulator.Reset();
-            orientationHandle.Reset();
+            thirdHandle.Reset();
             surfaceResizer.Reset();
             clickwheel.Reset();
             touchpad.Reset();
@@ -1378,7 +1380,7 @@ int main() {
                 }
                 menuLastActivity = frameState.predictedDisplayTime;
                 handleManipulator.Reset();
-                orientationHandle.Reset();
+                thirdHandle.Reset();
                 surfaceResizer.Reset();
                 clickwheel.Reset();
                 touchpad.Reset();
@@ -1438,47 +1440,80 @@ int main() {
         const bool palmMode = IsPalmMode(mode);
         const float palmRadius = std::min(leftPalmSurface.halfWidth,
                                            leftPalmSurface.halfLength);
-        if (family >= 1 && !palmMode && !handleSizeInitialized[family - 1]) {
-            handleSizes[family - 1] = palmRadius;
-            handleSizeInitialized[family - 1] = true;
+        if (family >= 0 && !palmMode && !handleSizeInitialized[family]) {
+            handleSizes[family] = palmRadius;
+            handleSizeInitialized[family] = true;
         }
-        float activeRadius = family >= 1 && !palmMode ?
-            handleSizes[family - 1] : palmRadius;
-        OVR::Vector3f handleOffset(0, 0.025f,
+        float activeRadius = family >= 0 && !palmMode ?
+            handleSizes[family] : palmRadius;
+        if (palmMode && (IsWheelMode(mode) || IsPadMode(mode)))
+            activeRadius = std::min(palmRadius * 1.40f, 0.075f);
+        OVR::Vector3f handleOffset(0, 0,
             family == 0 ? -0.085f : -activeRadius * 0.95f);
-        const OVR::Vector3f orientHandleOffset(
-            activeRadius + 0.045f, 0.025f, 0);
+        const OVR::Vector3f thirdHandleOffset(
+            activeRadius + 0.045f, 0, 0);
+        const bool wasMoving = handleManipulator.dragging;
+        const bool wasSizing = surfaceResizer.dragging;
+        const bool wasThird = thirdHandle.dragging;
         if (!menuOpen && family >= 0 && !palmMode && handlePlaced[family]) {
             if (handleManipulator.dragging) {
                 handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
-            } else if (orientationHandle.dragging) {
-                orientationHandle.Update(rightHand, handlePoses[family], orientHandleOffset);
+            } else if (thirdHandle.dragging) {
+                thirdHandle.Update(rightHand, handlePoses[family], thirdHandleOffset);
             } else if (surfaceResizer.dragging) {
-                surfaceResizer.Update(rightHand, handlePoses[family], handleSizes[family - 1]);
-            } else if (family >= 1 && surfaceResizer.Update(
-                    rightHand, handlePoses[family], handleSizes[family - 1])) {
-            } else if (orientationHandle.Update(
-                    rightHand, handlePoses[family], orientHandleOffset)) {
+                surfaceResizer.Update(rightHand, handlePoses[family], handleSizes[family]);
+            } else if (surfaceResizer.Update(
+                    rightHand, handlePoses[family], handleSizes[family])) {
+            } else if (thirdHandle.Update(
+                    rightHand, handlePoses[family], thirdHandleOffset)) {
             } else {
                 handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
             }
             handlePoses[family] = LevelSurfacePose(handlePoses[family]);
+            if (wasMoving && !handleManipulator.dragging) {
+                planeAnchors[family].Set(0, handleManipulator.tip,
+                                         handleManipulator.radius);
+                planeFitted[family] = false;
+            }
+            if (wasSizing && !surfaceResizer.dragging) {
+                planeAnchors[family].Set(1, surfaceResizer.tip,
+                                         surfaceResizer.radius);
+                planeFitted[family] = false;
+            }
+            if (wasThird && !thirdHandle.dragging) {
+                planeAnchors[family].Set(2, thirdHandle.tip, thirdHandle.radius);
+                planeFitted[family] = false;
+            }
+            if ((wasSizing && !surfaceResizer.dragging) ||
+                (wasThird && !thirdHandle.dragging)) {
+                planeFitted[family] = planeAnchors[family].Fit(handlePoses[family]);
+                if (planeFitted[family])
+                    ALOGE("Three-point surface fitted for handle %d", family);
+                else if (planeAnchors[family].Count() == 3)
+                    ALOGE("Three-point fit rejected: points too close or collinear");
+            }
         } else {
             handleManipulator.Reset();
-            orientationHandle.Reset();
+            thirdHandle.Reset();
             surfaceResizer.Reset();
         }
-        if (family >= 1 && !palmMode) activeRadius = handleSizes[family - 1];
-        handleOffset = OVR::Vector3f(0, 0.025f,
+        if (family >= 0 && !palmMode) activeRadius = handleSizes[family];
+        handleOffset = OVR::Vector3f(0, 0,
             family == 0 ? -0.085f : -activeRadius * 0.95f);
-        const OVR::Vector3f resizeHandleOffset(0, 0.025f, activeRadius + 0.030f);
+        const OVR::Vector3f resizeHandleOffset(0, 0, activeRadius + 0.030f);
         const bool controlAvailable = family >= 0 &&
             (palmMode ? leftPalmSurface.tracked : handlePlaced[family]);
-        const OVR::Posef controlPose = palmMode ? leftPalmSurface.pose :
+        OVR::Posef controlPose = palmMode ? leftPalmSurface.pose :
             family >= 0 ? handlePoses[family] : OVR::Posef::Identity();
+        if (palmMode && (IsWheelMode(mode) || IsPadMode(mode)))
+            controlPose.Translation += controlPose.Rotation.Rotate(
+                OVR::Vector3f(0, 0.005f, 0));
         const bool canInteract = !menuOpen && controlAvailable &&
-            !handleManipulator.dragging && !orientationHandle.dragging &&
+            !handleManipulator.dragging && !thirdHandle.dragging &&
             !surfaceResizer.dragging;
+        const int planePoints = family >= 0 ? planeAnchors[family].Count() : 0;
+        const char* planeStatus = palmMode ? "PALM" :
+            family >= 0 && planeFitted[family] ? "FITTED" : "WAIT";
 
         const int focusBeforeInput = uiFocus;
         const int clicksBeforeInput = uiClicks;
@@ -1569,13 +1604,17 @@ int main() {
         app.appRenderer.scene.SurfaceHalfLength = activeRadius;
         app.appRenderer.scene.HandleVisible = family >= 0 && !palmMode;
         app.appRenderer.scene.HandleDragging = handleManipulator.dragging;
-        app.appRenderer.scene.OrientationHandleVisible = family >= 0 && !palmMode;
-        app.appRenderer.scene.OrientationHandleDragging = orientationHandle.dragging;
-        app.appRenderer.scene.ResizeHandleVisible = family >= 1 && !palmMode;
+        app.appRenderer.scene.ThirdHandleVisible = family >= 0 && !palmMode;
+        app.appRenderer.scene.ThirdHandleDragging = thirdHandle.dragging;
+        app.appRenderer.scene.ResizeHandleVisible = family >= 0 && !palmMode;
         app.appRenderer.scene.ResizeHandleDragging = surfaceResizer.dragging;
         app.appRenderer.scene.HandleOffset = handleOffset;
-        app.appRenderer.scene.OrientationHandleOffset = orientHandleOffset;
-        app.appRenderer.scene.ResizeHandleOffset = resizeHandleOffset;
+        app.appRenderer.scene.ThirdHandleOffset = thirdHandle.dragging ?
+            OVR::Matrix4f(controlPose).Inverted().Transform(thirdHandle.tip) -
+                OVR::Vector3f(0, thirdHandle.radius, 0) : thirdHandleOffset;
+        app.appRenderer.scene.ResizeHandleOffset = surfaceResizer.dragging ?
+            OVR::Matrix4f(controlPose).Inverted().Transform(surfaceResizer.tip) -
+                OVR::Vector3f(0, surfaceResizer.radius, 0) : resizeHandleOffset;
         app.appRenderer.scene.HandlePose = controlPose;
         if (IsDialMode(mode) || mode == SurfaceMode::OriginalDial) {
             const float degrees = mode == SurfaceMode::OriginalDial ?
@@ -1608,31 +1647,34 @@ int main() {
                 dialInput.pressCount, dialInput.rotationDegrees, dialInput.rotationSteps);
         } else if (IsDialMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "THIN DIAL / %s\nSURFACE %s\nMOVE %s\nANGLE %s\nTHUMB+INDEX %s\nROTATE %+d STEPS\nTILT %d  PRESS %d\nFOCUS %02d SELECT %02d",
+                "THIN DIAL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s\nTHUMB+INDEX %s\nROTATE %+d STEPS\nTILT %d  PRESS %d\nFOCUS %02d SELECT %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
-                orientationHandle.dragging ? "DRAGGING" : "READY",
+                thirdHandle.dragging ? "DRAGGING" : "READY",
+                planePoints, planeStatus,
                 thinDialInput.touching ? "TOUCH" : "AWAY",
                 thinDialInput.rotationSteps, thinDialInput.tilt,
                 thinDialInput.pressCount, uiFocus + 1, uiSelected + 1);
         } else if (IsWheelMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "WHEEL / %s\nSURFACE %s\nMOVE %s\nANGLE %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d\nTAPS %d  FOCUS %02d",
+                "WHEEL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d\nTAPS %d  FOCUS %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
-                orientationHandle.dragging ? "DRAGGING" : "READY", activeRadius * 200.0f,
+                thirdHandle.dragging ? "DRAGGING" : "READY",
+                planePoints, planeStatus, activeRadius * 200.0f,
                 surfaceResizer.dragging ? "YES" : "NO",
                 clickwheel.contact ? "TOUCH" : "AWAY",
                 clickwheel.scrollSteps, clickwheel.clicks, uiFocus + 1);
         } else if (IsPadMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "PAD / %s\nSURFACE %s\nMOVE %s\nANGLE %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nSWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
+                "PAD / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nSWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
-                orientationHandle.dragging ? "DRAGGING" : "READY", activeRadius * 200.0f,
+                thirdHandle.dragging ? "DRAGGING" : "READY",
+                planePoints, planeStatus, activeRadius * 200.0f,
                 surfaceResizer.dragging ? "YES" : "NO",
                 touchpad.contact ? "TOUCH" : "AWAY",
                 touchpad.horizontalSteps, touchpad.verticalSteps,
