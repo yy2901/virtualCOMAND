@@ -1106,6 +1106,8 @@ void Scene::Clear() {
     UiDirty = true;
     UiFocus = 7;
     UiMode = 0;
+    MenuOpen = false;
+    MenuHover = -1;
     UiSelected = -1;
     UiClicks = 0;
     DebugPose = OVR::Posef::Identity();
@@ -1113,6 +1115,9 @@ void Scene::Clear() {
     dial.Clear();
     DialRadius = 0.055f;
     HandleDragging = false;
+    HandleVisible = false;
+    HandleOffset = OVR::Vector3f(0);
+    HandlePose = OVR::Posef::Identity();
 }
 
 void Scene::SetDebugText(const char* text) {
@@ -1131,6 +1136,13 @@ void Scene::SetUiFocus(int focus) {
 void Scene::SetUiMode(int mode) {
     if (UiMode == mode) return;
     UiMode = mode;
+    UiDirty = true;
+}
+
+void Scene::SetMenuState(bool open, int hover) {
+    if (MenuOpen == open && MenuHover == hover) return;
+    MenuOpen = open;
+    MenuHover = hover;
     UiDirty = true;
 }
 
@@ -1464,18 +1476,32 @@ static void UploadUiTexture(Scene& scene) {
     rect(0, 0, width, height, 9, 20, 30, 240);
     rect(0, 0, width, 4, 69, 222, 207, 255);
     label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
-    rect(290, 12, 364, 42, scene.UiMode == 0 ? 45 : 23,
-         scene.UiMode == 0 ? 168 : 57, scene.UiMode == 0 ? 167 : 73, 255);
-    rect(370, 12, 458, 42, scene.UiMode == 1 ? 45 : 23,
-         scene.UiMode == 1 ? 168 : 57, scene.UiMode == 1 ? 167 : 73, 255);
-    rect(464, 12, 528, 42, scene.UiMode == 2 ? 45 : 23,
-         scene.UiMode == 2 ? 168 : 57, scene.UiMode == 2 ? 167 : 73, 255);
-    rect(534, 12, 630, 42, scene.UiMode == 3 ? 45 : 23,
-         scene.UiMode == 3 ? 168 : 57, scene.UiMode == 3 ? 167 : 73, 255);
-    label(298, 18, "DIAL", 1, 231, 250, 247);
-    label(378, 18, "WHEEL", 1, 231, 250, 247);
-    label(472, 18, "PAD", 1, 231, 250, 247);
-    label(541, 18, "META", 1, 231, 250, 247);
+    static const char* modes[] = {
+        "ORIGINAL DIAL", "DIAL HANDLE", "DIAL LEFT PALM", "WHEEL HANDLE",
+        "WHEEL LEFT PALM", "PAD HANDLE", "PAD LEFT PALM", "META DPAD"};
+    if (scene.MenuOpen) {
+        label(34, 48, "LEFT PALM TO FACE: CLOSE / RIGHT PINCH: SELECT", 1, 155, 183, 195);
+        for (int mode = 0; mode < 8; ++mode) {
+            const int col = mode % 2, row = mode / 2;
+            const int x = col ? 330 : 20, y = 66 + row * 80;
+            const bool hovered = scene.MenuHover == mode;
+            const bool selected = scene.UiMode == mode;
+            rect(x, y, x + 290, y + 70,
+                 hovered ? 57 : selected ? 35 : 22,
+                 hovered ? 168 : selected ? 102 : 51,
+                 hovered ? 167 : selected ? 121 : 68, 255);
+            rect(x + 4, y + 4, x + 286, y + 66, 13, 35, 48, 255);
+            label(x + 17, y + 25, modes[mode], 1,
+                  hovered ? 255 : 196, hovered ? 255 : 220, 233);
+        }
+        GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
+        GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
+                           GL_RGBA, GL_UNSIGNED_BYTE, pixels.data()));
+        GL(glBindTexture(GL_TEXTURE_2D, 0));
+        scene.UiDirty = false;
+        return;
+    }
+    label(332, 20, modes[std::clamp(scene.UiMode, 0, 7)], 1, 94, 228, 210);
     char focusText[32];
     std::snprintf(focusText, sizeof(focusText), "FOCUS %02d / 15", scene.UiFocus + 1);
     label(34, 51, focusText, 2, 94, 228, 210);
@@ -1506,10 +1532,10 @@ static void UploadUiTexture(Scene& scene) {
         }
     }
     label(34, 379, scene.UiMode == 0
-          ? "DIAL: TWO FINGERS TO TURN / LEFT PINCH: TAB"
-          : scene.UiMode == 1 ? "WHEEL: PINCH HANDLE TO MOVE / TAP TO SELECT"
-          : scene.UiMode == 2 ? "PAD: PINCH HANDLE TO MOVE / TAP TO SELECT"
-                              : "META: THUMB SWIPE / THUMB TAP TO SELECT",
+          ? "ORIGINAL DIAL / LEFT PALM: MODES"
+          : scene.UiMode <= 2 ? "THUMB+INDEX TURN / LEFT PALM: MODES"
+          : scene.UiMode <= 6 ? "INDEX INPUT / LEFT PALM: MODES"
+                              : "META THUMB SWIPE / LEFT PALM: MODES",
           1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
     GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
@@ -1603,16 +1629,19 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glDisable(GL_CULL_FACE));
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-        if (scene.dial.Active && scene.UiMode == 0) {
+        if (scene.dial.Active && scene.UiMode <= 2) {
             Matrix4f model = Matrix4f(scene.dial.Pose) *
-                Matrix4f::Scaling(scene.DialRadius, 0.008f, scene.DialRadius);
+                Matrix4f::Scaling(scene.DialRadius,
+                                  scene.UiMode == 0 ? 0.008f : 0.0025f,
+                                  scene.DialRadius);
             glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
-        } else if (scene.dial.Active && (scene.UiMode == 1 || scene.UiMode == 2)) {
+        }
+        if (scene.dial.Active && scene.HandleVisible) {
             const float size = scene.HandleDragging ? 0.027f : 0.021f;
-            const Matrix4f handleModel = Matrix4f(scene.dial.Pose) *
-                Matrix4f::Translation(0, 0.025f, -scene.DialRadius * 0.95f) *
+            const Matrix4f handleModel = Matrix4f(scene.HandlePose) *
+                Matrix4f::Translation(scene.HandleOffset) *
                 Matrix4f::Scaling(size, 0.010f, size);
             GL(glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
@@ -1623,7 +1652,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glUseProgram(0));
     }
     {
-        if (scene.UiMode != 0 && scene.dial.Active) {
+        if (scene.UiMode >= 3 && scene.UiMode <= 6 && scene.dial.Active) {
             auto& prg = scene.DebugProgram;
             GL(glUseProgram(prg.Program));
             GL(glBindVertexArray(scene.WheelQuad.VertexArrayObject));
@@ -1635,7 +1664,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
                 1, GL_TRUE, &model.M[0][0]));
             GL(glActiveTexture(GL_TEXTURE0));
             GL(glBindTexture(GL_TEXTURE_2D,
-                scene.UiMode == 1 ? scene.WheelTexture : scene.TouchpadTexture));
+                scene.UiMode <= 4 ? scene.WheelTexture : scene.TouchpadTexture));
             GL(glDepthMask(GL_FALSE));
             GL(glEnable(GL_DEPTH_TEST));
             GL(glEnable(GL_BLEND));

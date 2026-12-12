@@ -42,13 +42,3 @@ void AppInput_init(App& app, bool supportsMicrogestures);
 void AppInput_shutdown();
 void AppInput_syncActions(App& app);
 Microgesture AppInput_microgesture();
-
-extern XrActionStateBoolean boolState;
-
-extern bool leftControllerActive;
-extern bool rightControllerActive;
-
-extern XrSpace leftControllerAimSpace;
-extern XrSpace rightControllerAimSpace;
-extern XrSpace leftControllerGripSpace;
-extern XrSpace rightControllerGripSpace;

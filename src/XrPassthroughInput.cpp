@@ -114,16 +114,6 @@ ActionSuggestedBinding(App& app, XrAction action, const char* bindingString) {
     return asb;
 }
 
-XrSpace CreateActionSpace(App& app, XrAction poseAction, XrPath subactionPath) {
-    XrActionSpaceCreateInfo asci = {XR_TYPE_ACTION_SPACE_CREATE_INFO};
-    asci.action = poseAction;
-    asci.poseInActionSpace.orientation.w = 1.0f;
-    asci.subactionPath = subactionPath;
-    XrSpace actionSpace = XR_NULL_HANDLE;
-    OXR(xrCreateActionSpace(app.Session, &asci, &actionSpace));
-    return actionSpace;
-}
-
 XrActionStateBoolean GetActionStateBoolean(App& app, XrAction action) {
     XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
     getInfo.action = action;
@@ -134,44 +124,17 @@ XrActionStateBoolean GetActionStateBoolean(App& app, XrAction action) {
     return state;
 }
 
-bool ActionPoseIsActive(App& app, XrAction action, XrPath subactionPath) {
-    XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-    getInfo.action = action;
-    getInfo.subactionPath = subactionPath;
-
-    XrActionStatePose state = {XR_TYPE_ACTION_STATE_POSE};
-    OXR(xrGetActionStatePose(app.Session, &getInfo, &state));
-    return state.isActive != XR_FALSE;
-}
-
 XrActionSet runningActionSet = XR_NULL_HANDLE;
 
-XrAction aimPoseAction = XR_NULL_HANDLE;
-XrAction gripPoseAction = XR_NULL_HANDLE;
-
-XrAction boolAction = XR_NULL_HANDLE;
 XrAction microgestureActions[5]{};
 bool microgesturesEnabled = false;
 Microgesture pendingMicrogesture = Microgesture::None;
-XrPath leftHandPath = XR_NULL_PATH;
-XrPath rightHandPath = XR_NULL_PATH;
 } // namespace
-
-XrActionStateBoolean boolState;
-
-bool leftControllerActive = false;
-bool rightControllerActive = false;
-
-XrSpace leftControllerAimSpace = XR_NULL_HANDLE;
-XrSpace rightControllerAimSpace = XR_NULL_HANDLE;
-XrSpace leftControllerGripSpace = XR_NULL_HANDLE;
-XrSpace rightControllerGripSpace = XR_NULL_HANDLE;
 
 void AppInput_init(App& app, bool supportsMicrogestures) {
     // Actions
     runningActionSet =
         CreateActionSet(app.Instance, 1, "running_action_set", "Action Set used on main loop");
-    boolAction = CreateAction(runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "toggle", "Toggle");
     microgesturesEnabled = supportsMicrogestures;
     if (microgesturesEnabled) {
         const char* names[] = {"micro_left", "micro_right", "micro_forward",
@@ -183,46 +146,7 @@ void AppInput_init(App& app, bool supportsMicrogestures) {
                 runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, names[i], labels[i]);
     }
 
-    OXR(xrStringToPath(app.Instance, "/user/hand/left", &leftHandPath));
-    OXR(xrStringToPath(app.Instance, "/user/hand/right", &rightHandPath));
-    XrPath handSubactionPaths[2] = {leftHandPath, rightHandPath};
-
-    aimPoseAction = CreateAction(
-        runningActionSet, XR_ACTION_TYPE_POSE_INPUT, "aim_pose", nullptr, 2, handSubactionPaths);
-
-    gripPoseAction = CreateAction(
-        runningActionSet, XR_ACTION_TYPE_POSE_INPUT, "grip_pose", nullptr, 2, handSubactionPaths);
-
-    XrPath interactionProfilePath = XR_NULL_PATH;
-
-    OXR(xrStringToPath(
-        app.Instance, "/interaction_profiles/oculus/touch_controller", &interactionProfilePath));
-
-    // Action creation
     {
-        // Map bindings
-
-        std::vector<XrActionSuggestedBinding> bindings;
-        bindings.push_back(
-            ActionSuggestedBinding(app, boolAction, "/user/hand/left/input/trigger"));
-        bindings.push_back(
-            ActionSuggestedBinding(app, boolAction, "/user/hand/right/input/trigger"));
-        bindings.push_back(
-            ActionSuggestedBinding(app, aimPoseAction, "/user/hand/left/input/aim/pose"));
-        bindings.push_back(
-            ActionSuggestedBinding(app, aimPoseAction, "/user/hand/right/input/aim/pose"));
-        bindings.push_back(
-            ActionSuggestedBinding(app, gripPoseAction, "/user/hand/left/input/grip/pose"));
-        bindings.push_back(
-            ActionSuggestedBinding(app, gripPoseAction, "/user/hand/right/input/grip/pose"));
-
-        XrInteractionProfileSuggestedBinding suggestedBindings = {
-            XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-        suggestedBindings.interactionProfile = interactionProfilePath;
-        suggestedBindings.suggestedBindings = &bindings[0];
-        suggestedBindings.countSuggestedBindings = bindings.size();
-        OXR(xrSuggestInteractionProfileBindings(app.Instance, &suggestedBindings));
-
         if (microgesturesEnabled) {
             XrPath handProfile = XR_NULL_PATH;
             OXR(xrStringToPath(app.Instance,
@@ -253,18 +177,7 @@ void AppInput_init(App& app, bool supportsMicrogestures) {
     }
 }
 
-void AppInput_shutdown() {
-    if (leftControllerAimSpace != XR_NULL_HANDLE) {
-        OXR(xrDestroySpace(leftControllerAimSpace));
-        OXR(xrDestroySpace(rightControllerAimSpace));
-        OXR(xrDestroySpace(leftControllerGripSpace));
-        OXR(xrDestroySpace(rightControllerGripSpace));
-        leftControllerAimSpace = XR_NULL_HANDLE;
-        rightControllerAimSpace = XR_NULL_HANDLE;
-        leftControllerGripSpace = XR_NULL_HANDLE;
-        rightControllerGripSpace = XR_NULL_HANDLE;
-    }
-}
+void AppInput_shutdown() {}
 
 void AppInput_syncActions(App& app) {
     // sync action data
@@ -277,11 +190,7 @@ void AppInput_syncActions(App& app) {
     syncInfo.activeActionSets = &activeActionSet;
     OXR(xrSyncActions(app.Session, &syncInfo));
 
-    // query input action states
-    XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-    getInfo.subactionPath = XR_NULL_PATH;
-
-    boolState = GetActionStateBoolean(app, boolAction);
+    // Query hand microgesture actions only.
     pendingMicrogesture = Microgesture::None;
     if (microgesturesEnabled) {
         constexpr Microgesture events[] = {
@@ -294,16 +203,6 @@ void AppInput_syncActions(App& app) {
                 pendingMicrogesture = events[i];
         }
     }
-
-    if (leftControllerAimSpace == XR_NULL_HANDLE && app.SessionActive == true) {
-        leftControllerAimSpace = CreateActionSpace(app, aimPoseAction, leftHandPath);
-        rightControllerAimSpace = CreateActionSpace(app, aimPoseAction, rightHandPath);
-        leftControllerGripSpace = CreateActionSpace(app, gripPoseAction, leftHandPath);
-        rightControllerGripSpace = CreateActionSpace(app, gripPoseAction, rightHandPath);
-    }
-
-    leftControllerActive = ActionPoseIsActive(app, aimPoseAction, leftHandPath);
-    rightControllerActive = ActionPoseIsActive(app, aimPoseAction, rightHandPath);
 }
 
 Microgesture AppInput_microgesture() { return pendingMicrogesture; }

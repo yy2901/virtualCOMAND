@@ -7,8 +7,8 @@
 // Coordinates are in dial-local meters; the renderer uses this same profile.
 inline bool FingertipTouchesDial(float x, float y, float z,
                                  float dialRadius, float fingertipRadius,
-                                 float margin = 0.0015f) {
-    constexpr float halfHeight = 0.008f;
+                                 float margin = 0.0015f,
+                                 float halfHeight = 0.008f) {
     constexpr int bevelSteps = 10;
     constexpr float pi = 3.14159265358979323846f;
     const float radial = std::hypot(x, z);
