@@ -933,12 +933,11 @@ int main() {
     PalmSurface leftPalmSurface;
     LeftHandMenuGesture leftMenuGesture;
     HandleManipulator handleManipulator;
-    constexpr float flatRadius = 0.11f;
     int uiFocus = 7;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
     int menuHover = -1;
-    bool menuPinchHeld = false;
+    bool menuTouchArmed = false;
     int uiSelected = -1;
     int uiClicks = 0;
     int microgestureCount = 0;
@@ -1328,12 +1327,25 @@ int main() {
                 frameState.predictedDisplayTime)) {
             menuOpen = !menuOpen;
             ALOGE("Hand mode menu %s", menuOpen ? "open" : "closed");
-            menuPinchHeld = menuOpen;
+            menuTouchArmed = false;
             menuHover = -1;
             handleManipulator.Reset();
             clickwheel.Reset();
             touchpad.Reset();
             thinDialInput.ResetContact();
+        }
+        if (menuOpen) {
+            constexpr float menuHalfHeight = 0.0595f;
+            const OVR::Vector3f palmNormal = leftPalmSurface.pose.Rotation.Rotate(
+                OVR::Vector3f(0, 1, 0));
+            const OVR::Vector3f menuCenter = leftPalmSurface.pose.Translation +
+                OVR::Vector3f(0, 1, 0) *
+                    (leftPalmSurface.halfLength + menuHalfHeight + 0.025f) +
+                palmNormal * 0.020f;
+            const OVR::Vector3f toHead = headPose.Translation - menuCenter;
+            app.appRenderer.scene.MenuPose = OVR::Posef(
+                OVR::Quatf::LookRotation(-toHead.Normalized(), OVR::Vector3f(0, 1, 0)),
+                menuCenter);
         }
 
         auto familyFor = [](SurfaceMode selected) {
@@ -1365,40 +1377,28 @@ int main() {
         }
 
         menuHover = -1;
-        constexpr XrHandJointEXT thumbId = XR_HAND_JOINT_THUMB_TIP_EXT;
         constexpr XrHandJointEXT indexId = XR_HAND_JOINT_INDEX_TIP_EXT;
-        const bool rightPinchValid = rightHand.isActive &&
-            (rightJoints[thumbId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+        const bool rightIndexValid = rightHand.isActive &&
             (rightJoints[indexId].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-        if (menuOpen && rightPinchValid) {
+        if (menuOpen && rightIndexValid) {
             const OVR::Vector3f index = OvrFromXr(rightJoints[indexId].pose.position);
-            const OVR::Vector3f thumb = OvrFromXr(rightJoints[thumbId].pose.position);
-            const OVR::Vector3f ray = index - headPose.Translation;
-            const OVR::Vector3f panelNormal =
-                app.appRenderer.scene.UiPose.Rotation.Rotate(OVR::Vector3f(0, 0, 1));
-            const float denominator = ray.Dot(panelNormal);
-            if (std::fabs(denominator) > 0.001f) {
-                const float t = (app.appRenderer.scene.UiPose.Translation -
-                                 headPose.Translation).Dot(panelNormal) / denominator;
-                if (t > 1.0f) {
-                    const OVR::Vector3f hit = headPose.Translation + ray * t;
-                    const OVR::Vector3f local =
-                        OVR::Matrix4f(app.appRenderer.scene.UiPose).Inverted().Transform(hit);
-                    const float px = (local.x / 0.48f + 1.0f) * 320.0f;
-                    const float py = (1.0f - local.y / 0.2822f) * 200.0f;
-                    const int column = px >= 330 && px < 620 ? 1 : px >= 20 && px < 310 ? 0 : -1;
-                    const int row = int((py - 66.0f) / 80.0f);
-                    if (column >= 0 && py >= 66 && row >= 0 && row < 4 &&
-                        py < 136 + row * 80)
-                        menuHover = row * 2 + column;
-                }
-            }
-            const float pinchDistance = (thumb - index).Length();
-            if (!menuPinchHeld && pinchDistance < 0.025f && menuHover >= 0) {
+            const OVR::Vector3f local =
+                OVR::Matrix4f(app.appRenderer.scene.MenuPose).Inverted().Transform(index);
+            const float px = (local.x / 0.070f + 1.0f) * 320.0f;
+            const float py = (1.0f - local.y / 0.0595f) * 200.0f;
+            const int column = px >= 330 && px < 610 ? 1 : px >= 30 && px < 310 ? 0 : -1;
+            const int row = int((py - 12.0f) / 96.0f);
+            if (column >= 0 && py >= 12 && row >= 0 && row < 4 &&
+                py < 90 + row * 96 && std::fabs(local.z) < 0.050f)
+                menuHover = row * 2 + column;
+            if (local.z > 0.030f) menuTouchArmed = true;
+            const float tipRadius = std::clamp(rightJoints[indexId].radius, 0.003f, 0.015f);
+            const bool touching = local.z <= tipRadius + 0.003f && local.z >= -0.012f;
+            if (menuTouchArmed && touching && menuHover >= 0) {
                 mode = static_cast<SurfaceMode>(menuHover);
                 ALOGE("Mode selected %d", menuHover);
                 menuOpen = false;
-                menuPinchHeld = true;
+                menuTouchArmed = false;
                 handleManipulator.Reset();
                 clickwheel.Reset();
                 touchpad.Reset();
@@ -1407,21 +1407,21 @@ int main() {
                 previousRotationSteps = mode == SurfaceMode::OriginalDial ?
                     dialInput.rotationSteps : thinDialInput.rotationSteps;
                 previousPressCount = thinDialInput.pressCount;
-            } else if (pinchDistance > 0.045f) {
-                menuPinchHeld = false;
             }
         } else if (!menuOpen) {
-            menuPinchHeld = false;
+            menuTouchArmed = false;
         }
 
         family = familyFor(mode);
         const bool palmMode = IsPalmMode(mode);
-        const float activeRadius = family == 0 ? thinDialInput.radius : flatRadius;
+        const float activeRadius = std::min(leftPalmSurface.halfWidth,
+                                            leftPalmSurface.halfLength);
         const OVR::Vector3f handleOffset(0, 0.025f,
             family == 0 ? -0.085f : -activeRadius * 0.95f);
-        if (!menuOpen && family >= 0 && !palmMode && handlePlaced[family])
+        if (!menuOpen && family >= 0 && !palmMode && handlePlaced[family]) {
             handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
-        else
+            handlePoses[family] = LevelSurfacePose(handlePoses[family]);
+        } else
             handleManipulator.Reset();
         const bool controlAvailable = family >= 0 &&
             (palmMode ? leftPalmSurface.tracked : handlePlaced[family]);
@@ -1435,6 +1435,7 @@ int main() {
             if (!menuOpen && delta) uiFocus = (uiFocus + delta % 15 + 15) % 15;
             previousRotationSteps = dialInput.rotationSteps;
         } else if (IsDialMode(mode)) {
+            thinDialInput.radius = activeRadius;
             thinDialInput.Update(rightHand, frameState.predictedDisplayTime,
                                  controlPose, canInteract);
             const int delta = thinDialInput.rotationSteps - previousRotationSteps;
@@ -1500,6 +1501,8 @@ int main() {
             dialInput.pose : controlPose;
         app.appRenderer.scene.DialRadius = mode == SurfaceMode::OriginalDial ?
             dialInput.radius : activeRadius;
+        app.appRenderer.scene.SurfaceHalfWidth = leftPalmSurface.halfWidth;
+        app.appRenderer.scene.SurfaceHalfLength = leftPalmSurface.halfLength;
         app.appRenderer.scene.HandleVisible = family >= 0 && !palmMode;
         app.appRenderer.scene.HandleDragging = handleManipulator.dragging;
         app.appRenderer.scene.HandleOffset = handleOffset;

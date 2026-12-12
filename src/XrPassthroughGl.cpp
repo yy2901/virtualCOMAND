@@ -1099,11 +1099,13 @@ void Scene::Clear() {
     WheelQuad.Clear();
     DebugTexture = 0;
     UiTexture = 0;
+    MenuTexture = 0;
     WheelTexture = 0;
     TouchpadTexture = 0;
     DebugText[0] = 0;
     DebugDirty = true;
     UiDirty = true;
+    MenuDirty = true;
     UiFocus = 7;
     UiMode = 0;
     MenuOpen = false;
@@ -1112,8 +1114,11 @@ void Scene::Clear() {
     UiClicks = 0;
     DebugPose = OVR::Posef::Identity();
     UiPose = OVR::Posef::Identity();
+    MenuPose = OVR::Posef::Identity();
     dial.Clear();
     DialRadius = 0.055f;
+    SurfaceHalfWidth = 0.038f;
+    SurfaceHalfLength = 0.040f;
     HandleDragging = false;
     HandleVisible = false;
     HandleOffset = OVR::Vector3f(0);
@@ -1137,13 +1142,14 @@ void Scene::SetUiMode(int mode) {
     if (UiMode == mode) return;
     UiMode = mode;
     UiDirty = true;
+    MenuDirty = true;
 }
 
 void Scene::SetMenuState(bool open, int hover) {
     if (MenuOpen == open && MenuHover == hover) return;
     MenuOpen = open;
     MenuHover = hover;
-    UiDirty = true;
+    MenuDirty = true;
 }
 
 void Scene::SetUiSelection(int selected, int clicks) {
@@ -1272,6 +1278,15 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
+    GL(glGenTextures(1, &MenuTexture));
+    GL(glBindTexture(GL_TEXTURE_2D, MenuTexture));
+    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 640, 400, 0, GL_RGBA,
+                    GL_UNSIGNED_BYTE, nullptr));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    GL(glBindTexture(GL_TEXTURE_2D, 0));
     GL(glGenTextures(1, &UiTexture));
     GL(glBindTexture(GL_TEXTURE_2D, UiTexture));
     GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 640, 400, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
@@ -1365,6 +1380,7 @@ void Scene::Destroy() {
     WheelQuad.Destroy();
     GL(glDeleteTextures(1, &DebugTexture));
     GL(glDeleteTextures(1, &UiTexture));
+    GL(glDeleteTextures(1, &MenuTexture));
     GL(glDeleteTextures(1, &WheelTexture));
     GL(glDeleteTextures(1, &TouchpadTexture));
     CreatedScene = false;
@@ -1445,8 +1461,8 @@ static void UploadDebugTexture(Scene& scene) {
     scene.DebugDirty = false;
 }
 
-static void UploadUiTexture(Scene& scene) {
-    if (!scene.UiDirty) return;
+static void UploadUiTexture(Scene& scene, bool menu) {
+    if (menu ? !scene.MenuDirty : !scene.UiDirty) return;
     constexpr int width = 640, height = 400;
     std::vector<uint8_t> pixels(width * height * 4, 0);
     auto rect = [&](int left, int top, int right, int bottom,
@@ -1473,32 +1489,36 @@ static void UploadUiTexture(Scene& scene) {
             }
         }
     };
-    rect(0, 0, width, height, 9, 20, 30, 240);
-    rect(0, 0, width, 4, 69, 222, 207, 255);
-    label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
+    if (!menu) {
+        rect(0, 0, width, height, 9, 20, 30, 240);
+        rect(0, 0, width, 4, 69, 222, 207, 255);
+        label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
+    }
     static const char* modes[] = {
         "ORIGINAL DIAL", "DIAL HANDLE", "DIAL LEFT PALM", "WHEEL HANDLE",
         "WHEEL LEFT PALM", "PAD HANDLE", "PAD LEFT PALM", "META DPAD"};
-    if (scene.MenuOpen) {
-        label(34, 48, "LEFT PALM TO FACE: CLOSE / RIGHT PINCH: SELECT", 1, 155, 183, 195);
+    if (menu) {
+        static const char* menuLabels[] = {
+            "DIAL 5", "DIAL H", "DIAL P", "WHEEL H",
+            "WHEEL P", "PAD H", "PAD P", "META"};
         for (int mode = 0; mode < 8; ++mode) {
             const int col = mode % 2, row = mode / 2;
-            const int x = col ? 330 : 20, y = 66 + row * 80;
+            const int x = col ? 330 : 30, y = 12 + row * 96;
             const bool hovered = scene.MenuHover == mode;
             const bool selected = scene.UiMode == mode;
-            rect(x, y, x + 290, y + 70,
+            rect(x, y, x + 280, y + 78,
                  hovered ? 57 : selected ? 35 : 22,
                  hovered ? 168 : selected ? 102 : 51,
                  hovered ? 167 : selected ? 121 : 68, 255);
-            rect(x + 4, y + 4, x + 286, y + 66, 13, 35, 48, 255);
-            label(x + 17, y + 25, modes[mode], 1,
+            rect(x + 4, y + 4, x + 276, y + 74, 13, 35, 48, 255);
+            label(x + 20, y + 31, menuLabels[mode], 2,
                   hovered ? 255 : 196, hovered ? 255 : 220, 233);
         }
-        GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
+        GL(glBindTexture(GL_TEXTURE_2D, scene.MenuTexture));
         GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
                            GL_RGBA, GL_UNSIGNED_BYTE, pixels.data()));
         GL(glBindTexture(GL_TEXTURE_2D, 0));
-        scene.UiDirty = false;
+        scene.MenuDirty = false;
         return;
     }
     label(332, 20, modes[std::clamp(scene.UiMode, 0, 7)], 1, 94, 228, 210);
@@ -1546,7 +1566,8 @@ static void UploadUiTexture(Scene& scene) {
 
 void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
     UploadDebugTexture(scene);
-    UploadUiTexture(scene);
+    UploadUiTexture(scene, false);
+    UploadUiTexture(scene, true);
     // Update the scene matrices.
     GL(glBindBuffer(GL_UNIFORM_BUFFER, scene.SceneMatrices));
     GL(Matrix4f* sceneMatrices = (Matrix4f*)glMapBufferRange(
@@ -1659,7 +1680,8 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             GL(glBindBufferBase(GL_UNIFORM_BUFFER,
                 prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
             const Matrix4f model = Matrix4f(scene.dial.Pose) *
-                Matrix4f::Scaling(scene.DialRadius, 1.0f, scene.DialRadius);
+                Matrix4f::Scaling(scene.SurfaceHalfWidth, 1.0f,
+                                  scene.SurfaceHalfLength);
             GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &model.M[0][0]));
             GL(glActiveTexture(GL_TEXTURE0));
@@ -1688,7 +1710,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             const Matrix4f model = Matrix4f::Identity();
             GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &model.M[0][0]));
-            GL(glDepthMask(GL_FALSE));
+            GL(glDepthMask(GL_TRUE));
             GL(glEnable(GL_DEPTH_TEST));
             GL(glDisable(GL_CULL_FACE));
             GL(glEnable(GL_BLEND));
@@ -1705,7 +1727,8 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
         GL(glBindBufferBase(GL_UNIFORM_BUFFER,
             prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
-        Matrix4f model = Matrix4f(scene.UiPose) * Matrix4f::Scaling(1.5f, 1.66f, 1.0f);
+        Matrix4f model = Matrix4f(scene.UiPose) *
+            Matrix4f::Scaling(1.5f, 1.66f, 1.0f);
         GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
             1, GL_TRUE, &model.M[0][0]));
         GL(glActiveTexture(GL_TEXTURE0));
@@ -1714,6 +1737,30 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
         GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount, GL_UNSIGNED_SHORT, nullptr));
+        GL(glBindTexture(GL_TEXTURE_2D, 0));
+        GL(glBindVertexArray(0));
+        GL(glUseProgram(0));
+    }
+    if (scene.MenuOpen) {
+        auto& prg = scene.DebugProgram;
+        GL(glUseProgram(prg.Program));
+        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+        const Matrix4f model = Matrix4f(scene.MenuPose) *
+            Matrix4f::Scaling(0.21875f, 0.35f, 1.0f);
+        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            1, GL_TRUE, &model.M[0][0]));
+        GL(glActiveTexture(GL_TEXTURE0));
+        GL(glBindTexture(GL_TEXTURE_2D, scene.MenuTexture));
+        GL(glDepthMask(GL_FALSE));
+        GL(glEnable(GL_DEPTH_TEST));
+        GL(glDepthFunc(GL_LEQUAL));
+        GL(glEnable(GL_BLEND));
+        GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount,
+                          GL_UNSIGNED_SHORT, nullptr));
+        GL(glDepthMask(GL_TRUE));
         GL(glBindTexture(GL_TEXTURE_2D, 0));
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));

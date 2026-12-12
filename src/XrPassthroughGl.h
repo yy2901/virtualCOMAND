@@ -145,11 +145,13 @@ struct Scene {
     Geometry WheelQuad;
     GLuint DebugTexture;
     GLuint UiTexture;
+    GLuint MenuTexture;
     GLuint WheelTexture;
     GLuint TouchpadTexture;
     char DebugText[256];
     bool DebugDirty;
     bool UiDirty;
+    bool MenuDirty;
     int UiFocus;
     int UiMode;
     bool MenuOpen;
@@ -158,10 +160,13 @@ struct Scene {
     int UiClicks;
     OVR::Posef DebugPose;
     OVR::Posef UiPose;
+    OVR::Posef MenuPose;
     float ClearColor[4];
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
     TrackedController dial;
     float DialRadius;
+    float SurfaceHalfWidth;
+    float SurfaceHalfLength;
     bool HandleDragging;
     bool HandleVisible;
     OVR::Vector3f HandleOffset;

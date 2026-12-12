@@ -29,6 +29,19 @@ inline bool IsPadMode(SurfaceMode mode) {
     return mode == SurfaceMode::PadHandle || mode == SurfaceMode::PadPalm;
 }
 
+// Keep the surface normal while making its upper edge horizontal whenever
+// the plane is steep enough to have a meaningful "up" direction.
+inline OVR::Posef LevelSurfacePose(const OVR::Posef& pose) {
+    using namespace OVR;
+    const Vector3f normal = pose.Rotation.Rotate(Vector3f(0, 1, 0));
+    Vector3f forward = Vector3f(0, 1, 0) - normal * normal.y;
+    if (forward.LengthSq() < 0.04f)
+        forward = pose.Rotation.Rotate(Vector3f(0, 0, 1));
+    forward -= normal * forward.Dot(normal);
+    if (forward.LengthSq() < 1e-6f) return pose;
+    return Posef(Quatf::LookRotation(forward.Normalized(), normal), pose.Translation);
+}
+
 struct LeftHandMenuGesture {
     XrTime stableSince = 0;
     bool armed = true;
@@ -96,6 +109,8 @@ struct LeftHandMenuGesture {
 struct PalmSurface {
     bool tracked = false;
     OVR::Posef pose = OVR::Posef::Identity();
+    float halfWidth = 0.038f;
+    float halfLength = 0.040f;
 
     bool Update(const XrHandJointLocationsEXT& hand, const OVR::Vector3f& head) {
         using namespace OVR;
@@ -115,6 +130,13 @@ struct PalmSurface {
         const Vector3f wrist = point(XR_HAND_JOINT_WRIST_EXT);
         const Vector3f index = point(XR_HAND_JOINT_INDEX_METACARPAL_EXT);
         const Vector3f little = point(XR_HAND_JOINT_LITTLE_METACARPAL_EXT);
+        const float measuredHalfWidth = std::clamp((index - little).Length() * 0.48f,
+                                                   0.027f, 0.045f);
+        const float measuredHalfLength = std::clamp(
+            (point(XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT) - wrist).Length() * 0.40f,
+            0.028f, 0.050f);
+        halfWidth = halfWidth * 0.85f + measuredHalfWidth * 0.15f;
+        halfLength = halfLength * 0.85f + measuredHalfLength * 0.15f;
         Vector3f forward = point(XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT) - wrist;
         Vector3f lateral = index - little;
         Vector3f normal = lateral.Cross(forward);
@@ -123,8 +145,8 @@ struct PalmSurface {
         if (normal.Dot(head - palm) < 0) normal = -normal;
         forward -= normal * forward.Dot(normal);
         if (forward.LengthSq() < 1e-6f) return tracked = false;
-        const Posef candidate(Quatf::LookRotation(forward.Normalized(), normal),
-                              palm + normal * 0.009f);
+        const Posef candidate = LevelSurfacePose(Posef(
+            Quatf::LookRotation(forward.Normalized(), normal), palm + normal * 0.009f));
         if (tracked && pose.Rotation.Rotate(Vector3f(0, 1, 0)).Dot(normal) > 0.5f &&
             (pose.Translation - candidate.Translation).Length() < 0.12f)
             pose = pose.Lerp(candidate, 0.32f);
