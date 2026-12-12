@@ -12,6 +12,7 @@ void TouchpadInput::Reset() {
     armed = true;
     tapEligible = false;
     maxTravel = 0.0f;
+    pressed = false;
     touchStart = 0;
 }
 
@@ -34,21 +35,22 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
     const bool inside = halfExtent > 0.0f &&
         std::fabs(local.x) <= halfExtent && std::fabs(local.z) <= halfExtent;
     if (local.y > tipRadius + 0.012f) armed = true;
-    if (!inside || local.y < -tipRadius - 0.008f) {
-        // Crossing the square edge or underside cancels the stroke.
+    if (!inside || local.y < -0.060f) {
+        // Side exit cancels the stroke; allow realistic finger penetration.
         contact = false;
         tapEligible = false;
         moved = false;
         touchStart = 0;
         return;
     }
-    const bool touching = local.y <= tipRadius + 0.008f &&
-                          local.y >= -tipRadius - 0.008f;
+    const bool touching = local.y <= tipRadius + 0.010f;
 
     if (touching && !contact) {
         startX = stepX = local.x;
         startZ = stepZ = local.z;
         maxTravel = 0.0f;
+        startY = lowestY = local.y;
+        pressed = false;
         moved = false;
         tapEligible = armed;
         armed = false;
@@ -56,6 +58,8 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
     } else if (touching) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
+        lowestY = std::min(lowestY, local.y);
+        pressed |= startY - lowestY >= 0.004f;
         // A stroke changes one grid cell per 20 mm along its dominant axis.
         constexpr float stepDistance = 0.020f;
         const float dx = local.x - stepX;
@@ -70,16 +74,29 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
             stepZ = local.z;
             moved = true;
         }
+        const XrTime duration = time - touchStart;
+        if (tapEligible && pressed && local.y - lowestY >= 0.005f &&
+            !moved && maxTravel < 0.012f &&
+            duration >= 30000000LL && duration <= 800000000LL &&
+            (!lastTapTime || time - lastTapTime > 250000000LL)) {
+            tapped = true;
+            ++taps;
+            lastTapTime = time;
+            tapEligible = false;
+        }
     } else if (contact) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
         const XrTime duration = time - touchStart;
-        if (tapEligible && !moved && maxTravel < 0.006f &&
-            duration >= 30000000LL && duration <= 250000000LL) {
+        if (tapEligible && !moved && maxTravel < 0.012f &&
+            duration >= 30000000LL && duration <= 800000000LL &&
+            (!lastTapTime || time - lastTapTime > 250000000LL)) {
             tapped = true;
             ++taps;
+            lastTapTime = time;
         }
         tapEligible = false;
+        armed = true;
     }
     contact = touching;
 }

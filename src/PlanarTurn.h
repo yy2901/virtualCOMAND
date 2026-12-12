@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
-// Measures fingertip rotation around the visible wheel center. Local +Z is
-// the top, so moving from +Z toward +X is clockwise/next.
+// Measures fingertip rotation around the visible wheel center. The rendered
+// wheel's clockwise direction maps to negative local polar angle.
 class PlanarTurn {
 public:
     void Reset() {
@@ -50,12 +50,12 @@ public:
         if (remainingDegrees >= 30.0f) {
             remainingDegrees -= 30.0f;
             arcTravel = 0.0f;
-            return 1;
+            return -1;
         }
         if (remainingDegrees <= -30.0f) {
             remainingDegrees += 30.0f;
             arcTravel = 0.0f;
-            return -1;
+            return 1;
         }
         return 0;
     }

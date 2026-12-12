@@ -23,5 +23,9 @@ private:
     bool tapEligible = false;
     float startX = 0.0f, startZ = 0.0f;
     float maxTravel = 0.0f;
+    float startY = 0.0f;
+    float lowestY = 0.0f;
+    bool pressed = false;
     XrTime touchStart = 0;
+    XrTime lastTapTime = 0;
 };
