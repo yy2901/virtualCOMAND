@@ -113,11 +113,7 @@ struct PalmSurface {
         if (forward.LengthSq() < 1e-6f) return tracked = false;
         const Posef candidate = LevelSurfacePose(Posef(
             Quatf::LookRotation(forward.Normalized(), normal), palm + normal * 0.009f));
-        if (tracked && pose.Rotation.Rotate(Vector3f(0, 1, 0)).Dot(normal) > 0.5f &&
-            (pose.Translation - candidate.Translation).Length() < 0.12f)
-            pose = pose.Lerp(candidate, 0.32f);
-        else
-            pose = candidate;
+        pose = candidate;
         return tracked = true;
     }
 };
@@ -128,8 +124,6 @@ struct HandleManipulator {
     OVR::Quatf startSurface = OVR::Quatf();
     OVR::Posef lastTarget = OVR::Posef::Identity();
     OVR::Vector3f grabLocal;
-    OVR::Vector3f tip = OVR::Vector3f(0);
-    float radius = 0.008f;
 
     void Reset() { dragging = false; }
 
@@ -148,8 +142,6 @@ struct HandleManipulator {
         }
         const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
         const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
-        tip = index;
-        radius = std::clamp(hand.jointLocations[indexId].radius, 0.004f, 0.015f);
         const Vector3f pinch = (thumb + index) * 0.5f;
         const float separation = (thumb - index).Length();
         const Quatf handRotation = OvrFromXr(hand.jointLocations[palmId].pose.orientation);
@@ -157,11 +149,8 @@ struct HandleManipulator {
             if (separation > 0.025f ||
                 (pinch - Matrix4f(control).Transform(handleLocal)).Length() > 0.032f)
                 return false;
-            // Preserve the near-edge grab point in the surface plane. The
-            // tracked index joint is a sphere center; its radius reaches the
-            // physical surface beneath the finger.
-            grabLocal = Matrix4f(control).Inverted().Transform(index);
-            grabLocal.y = radius;
+            // Pin the master handle's base exactly to the tracked index tip.
+            grabLocal = handleLocal;
             startHand = handRotation;
             startSurface = control.Rotation;
             dragging = true;
@@ -184,7 +173,6 @@ struct HandleManipulator {
 struct PlanePointHandle {
     bool dragging = false;
     OVR::Vector3f tip = OVR::Vector3f(0);
-    float radius = 0.008f;
 
     void Reset() { dragging = false; }
 
@@ -213,61 +201,75 @@ struct PlanePointHandle {
             return false;
         }
         tip = index;
-        radius = std::clamp(hand.jointLocations[indexId].radius, 0.004f, 0.015f);
         return true;
     }
 };
 
-struct SurfacePlaneAnchors {
-    bool valid[3]{};
-    OVR::Vector3f point[3];
-    float radius[3]{};
+struct HandlePlaneRig {
+    OVR::Vector3f masterLocal = OVR::Vector3f(0, 0, -0.038f);
+    OVR::Vector3f sizeLocal = OVR::Vector3f(0, 0, 0.038f);
+    OVR::Vector3f slaveFromSize = OVR::Vector3f(0.083f, 0, -0.038f);
+    bool masterTouched = false;
+    bool sizeTouched = false;
+    bool slaveTouched = false;
+    bool fitted = false;
 
-    int Count() const { return int(valid[0]) + int(valid[1]) + int(valid[2]); }
+    OVR::Vector3f SlaveLocal() const { return sizeLocal + slaveFromSize; }
+    int Count() const { return int(masterTouched) + int(sizeTouched) + int(slaveTouched); }
 
-    void Set(int i, const OVR::Vector3f& fingertip, float tipRadius) {
-        valid[i] = true;
-        point[i] = fingertip;
-        radius[i] = std::clamp(tipRadius, 0.004f, 0.015f);
-        if (i == 0) valid[1] = valid[2] = false;
+    void SetSizeFromTip(const OVR::Posef& master, const OVR::Vector3f& tip) {
+        sizeLocal = OVR::Matrix4f(master).Inverted().Transform(tip);
+        sizeTouched = true;
     }
 
-    bool Fit(OVR::Posef& surface) const {
+    void SetSlaveFromTip(const OVR::Posef& master, const OVR::Vector3f& tip) {
+        slaveFromSize = OVR::Matrix4f(master).Inverted().Transform(tip) - sizeLocal;
+        slaveTouched = true;
+    }
+
+    void Fit(const OVR::Posef& master, OVR::Posef& surface, float& halfSize) {
         using namespace OVR;
-        if (!valid[0] || !valid[1] || !valid[2]) return false;
-        const Vector3f ab = point[1] - point[0];
-        const Vector3f ac = point[2] - point[0];
-        Vector3f normal = ab.Cross(ac);
-        const float area = normal.Length();
-        if (ab.Length() < 0.040f || ac.Length() < 0.040f ||
-            area < 0.0008f || area < ab.Length() * ac.Length() * 0.20f)
-            return false;
-        normal /= area;
+        const Matrix4f root(master);
+        const Vector3f a = root.Transform(masterLocal);
+        const Vector3f b = root.Transform(sizeLocal);
+        const Vector3f c = root.Transform(SlaveLocal());
+        const Vector3f ab = b - a;
+        const float span = ab.Length();
+        if (span < 0.010f) return;
+        const Vector3f forward = (a - b) / span;
         const Vector3f oldNormal = surface.Rotation.Rotate(Vector3f(0, 1, 0));
-        if (normal.Dot(oldNormal) < 0) normal = -normal;
-        Vector3f forward = surface.Rotation.Rotate(Vector3f(0, 0, -1));
-        forward -= normal * forward.Dot(normal);
-        if (forward.LengthSq() < 1e-4f) return false;
-        const Vector3f contact = point[0] - normal * radius[0];
-        const Vector3f position = surface.Translation +
-            normal * normal.Dot(contact - surface.Translation);
-        surface = LevelSurfacePose(Posef(
-            Quatf::LookRotation(forward.Normalized(), normal), position));
-        return true;
+        Vector3f normal = oldNormal;
+        normal -= forward * normal.Dot(forward);
+        if (normal.LengthSq() < 1e-4f)
+            normal = Vector3f(0, 1, 0) - forward * forward.y;
+        if (normal.LengthSq() < 1e-4f)
+            normal = Vector3f(1, 0, 0) - forward * forward.x;
+        normal = normal.Normalized();
+        fitted = false;
+        if (Count() == 3) {
+            Vector3f threePointNormal = ab.Cross(c - a);
+            const float area = threePointNormal.Length();
+            if (area > 0.0005f &&
+                area > ab.Length() * (c - a).Length() * 0.15f) {
+                threePointNormal /= area;
+                if (threePointNormal.Dot(normal) < 0) threePointNormal = -threePointNormal;
+                normal = threePointNormal;
+                fitted = true;
+            }
+        }
+        halfSize = span * 0.5f;
+        surface = Posef(Quatf::LookRotation(forward, normal), (a + b) * 0.5f);
     }
 };
 
 struct SurfaceResizer {
     bool dragging = false;
-    float startSize = 0.0f;
-    float startTipZ = 0.0f;
     OVR::Vector3f tip = OVR::Vector3f(0);
-    float radius = 0.008f;
 
     void Reset() { dragging = false; }
 
     bool Update(const XrHandJointLocationsEXT& hand, const OVR::Posef& control,
-                float& halfSize) {
+                const OVR::Vector3f& handleLocal) {
         using namespace OVR;
         constexpr XrHandJointEXT thumbId = XR_HAND_JOINT_THUMB_TIP_EXT;
         constexpr XrHandJointEXT indexId = XR_HAND_JOINT_INDEX_TIP_EXT;
@@ -280,23 +282,16 @@ struct SurfaceResizer {
         const Vector3f thumb = OvrFromXr(hand.jointLocations[thumbId].pose.position);
         const Vector3f index = OvrFromXr(hand.jointLocations[indexId].pose.position);
         tip = index;
-        radius = std::clamp(hand.jointLocations[indexId].radius, 0.004f, 0.015f);
         const float separation = (thumb - index).Length();
-        const Vector3f tip = Matrix4f(control).Inverted().Transform((thumb + index) * 0.5f);
+        const Vector3f localPinch = Matrix4f(control).Inverted().Transform((thumb + index) * 0.5f);
         if (!dragging) {
-            const Vector3f knob(0, 0.025f, halfSize + 0.030f);
-            if (separation > 0.025f || (tip - knob).Length() > 0.026f)
+            if (separation > 0.025f || (localPinch - handleLocal).Length() > 0.026f)
                 return false;
-            startSize = halfSize;
-            startTipZ = tip.z;
             dragging = true;
         } else if (separation > 0.050f) {
             Reset();
             return false;
         }
-        const float target = std::clamp(startSize + tip.z - startTipZ, 0.025f, 0.20f);
-        if (std::fabs(target - halfSize) > 0.002f)
-            halfSize = halfSize * 0.75f + target * 0.25f;
         return true;
     }
 };

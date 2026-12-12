@@ -935,13 +935,14 @@ int main() {
     TouchpadInput touchpad;
     OVR::Posef handlePoses[3] = {
         OVR::Posef::Identity(), OVR::Posef::Identity(), OVR::Posef::Identity()};
+    OVR::Posef surfacePoses[3] = {
+        OVR::Posef::Identity(), OVR::Posef::Identity(), OVR::Posef::Identity()};
     bool handlePlaced[3]{};
     PalmSurface leftPalmSurface;
     HandleManipulator handleManipulator;
     PlanePointHandle thirdHandle;
     SurfaceResizer surfaceResizer;
-    SurfacePlaneAnchors planeAnchors[3];
-    bool planeFitted[3]{};
+    HandlePlaneRig handleRigs[3];
     float handleSizes[3] = {0.038f, 0.038f, 0.038f};
     bool handleSizeInitialized[3]{};
     int uiFocus = 7;
@@ -1421,6 +1422,7 @@ int main() {
             handlePoses[family] = OVR::Posef(
                 OVR::Quatf::LookRotation(forward, OVR::Vector3f(0, 1, 0)),
                 headPose.Translation + forward * 0.55f + OVR::Vector3f(0, -0.18f, 0));
+            surfacePoses[family] = handlePoses[family];
             handlePlaced[family] = true;
         }
 
@@ -1443,15 +1445,17 @@ int main() {
         if (family >= 0 && !palmMode && !handleSizeInitialized[family]) {
             handleSizes[family] = palmRadius;
             handleSizeInitialized[family] = true;
+            handleRigs[family].masterLocal = OVR::Vector3f(0, 0, -palmRadius);
+            handleRigs[family].sizeLocal = OVR::Vector3f(0, 0, palmRadius);
+            handleRigs[family].slaveFromSize = OVR::Vector3f(
+                palmRadius + 0.045f, 0, -palmRadius);
         }
         float activeRadius = family >= 0 && !palmMode ?
             handleSizes[family] : palmRadius;
         if (palmMode && (IsWheelMode(mode) || IsPadMode(mode)))
             activeRadius = std::min(palmRadius * 1.40f, 0.075f);
-        OVR::Vector3f handleOffset(0, 0,
-            family == 0 ? -0.085f : -activeRadius * 0.95f);
-        const OVR::Vector3f thirdHandleOffset(
-            activeRadius + 0.045f, 0, 0);
+        HandlePlaneRig* rig = family >= 0 ? &handleRigs[family] : nullptr;
+        const OVR::Vector3f handleOffset = rig ? rig->masterLocal : OVR::Vector3f(0);
         const bool wasMoving = handleManipulator.dragging;
         const bool wasSizing = surfaceResizer.dragging;
         const bool wasThird = thirdHandle.dragging;
@@ -1459,61 +1463,56 @@ int main() {
             if (handleManipulator.dragging) {
                 handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
             } else if (thirdHandle.dragging) {
-                thirdHandle.Update(rightHand, handlePoses[family], thirdHandleOffset);
+                thirdHandle.Update(rightHand, handlePoses[family], rig->SlaveLocal());
             } else if (surfaceResizer.dragging) {
-                surfaceResizer.Update(rightHand, handlePoses[family], handleSizes[family]);
+                surfaceResizer.Update(rightHand, handlePoses[family],
+                                      rig->sizeLocal);
             } else if (surfaceResizer.Update(
-                    rightHand, handlePoses[family], handleSizes[family])) {
+                    rightHand, handlePoses[family],
+                    rig->sizeLocal)) {
             } else if (thirdHandle.Update(
-                    rightHand, handlePoses[family], thirdHandleOffset)) {
+                    rightHand, handlePoses[family], rig->SlaveLocal())) {
             } else {
                 handleManipulator.Update(rightHand, handlePoses[family], handleOffset);
             }
             handlePoses[family] = LevelSurfacePose(handlePoses[family]);
             if (wasMoving && !handleManipulator.dragging) {
-                planeAnchors[family].Set(0, handleManipulator.tip,
-                                         handleManipulator.radius);
-                planeFitted[family] = false;
+                rig->masterTouched = true;
             }
-            if (wasSizing && !surfaceResizer.dragging) {
-                planeAnchors[family].Set(1, surfaceResizer.tip,
-                                         surfaceResizer.radius);
-                planeFitted[family] = false;
+            if (surfaceResizer.dragging || wasSizing) {
+                rig->SetSizeFromTip(handlePoses[family], surfaceResizer.tip);
             }
-            if (wasThird && !thirdHandle.dragging) {
-                planeAnchors[family].Set(2, thirdHandle.tip, thirdHandle.radius);
-                planeFitted[family] = false;
+            if (thirdHandle.dragging || wasThird) {
+                rig->SetSlaveFromTip(handlePoses[family], thirdHandle.tip);
             }
-            if ((wasSizing && !surfaceResizer.dragging) ||
-                (wasThird && !thirdHandle.dragging)) {
-                planeFitted[family] = planeAnchors[family].Fit(handlePoses[family]);
-                if (planeFitted[family])
-                    ALOGE("Three-point surface fitted for handle %d", family);
-                else if (planeAnchors[family].Count() == 3)
-                    ALOGE("Three-point fit rejected: points too close or collinear");
-            }
+            const bool releasedHandle =
+                (wasMoving && !handleManipulator.dragging) ||
+                (wasSizing && !surfaceResizer.dragging) ||
+                (wasThird && !thirdHandle.dragging);
+            rig->Fit(handlePoses[family], surfacePoses[family], handleSizes[family]);
+            if (releasedHandle && rig->fitted)
+                ALOGE("Three-point surface fitted for handle %d", family);
+            else if (releasedHandle && rig->Count() == 3 && !rig->fitted)
+                ALOGE("Three-point fit rejected: points too close or collinear");
         } else {
             handleManipulator.Reset();
             thirdHandle.Reset();
             surfaceResizer.Reset();
         }
         if (family >= 0 && !palmMode) activeRadius = handleSizes[family];
-        handleOffset = OVR::Vector3f(0, 0,
-            family == 0 ? -0.085f : -activeRadius * 0.95f);
-        const OVR::Vector3f resizeHandleOffset(0, 0, activeRadius + 0.030f);
         const bool controlAvailable = family >= 0 &&
             (palmMode ? leftPalmSurface.tracked : handlePlaced[family]);
         OVR::Posef controlPose = palmMode ? leftPalmSurface.pose :
-            family >= 0 ? handlePoses[family] : OVR::Posef::Identity();
+            family >= 0 ? surfacePoses[family] : OVR::Posef::Identity();
         if (palmMode && (IsWheelMode(mode) || IsPadMode(mode)))
             controlPose.Translation += controlPose.Rotation.Rotate(
                 OVR::Vector3f(0, 0.005f, 0));
         const bool canInteract = !menuOpen && controlAvailable &&
             !handleManipulator.dragging && !thirdHandle.dragging &&
             !surfaceResizer.dragging;
-        const int planePoints = family >= 0 ? planeAnchors[family].Count() : 0;
+        const int planePoints = rig ? rig->Count() : 0;
         const char* planeStatus = palmMode ? "PALM" :
-            family >= 0 && planeFitted[family] ? "FITTED" : "WAIT";
+            rig && rig->fitted ? "FITTED" : "WAIT";
 
         const int focusBeforeInput = uiFocus;
         const int clicksBeforeInput = uiClicks;
@@ -1609,13 +1608,9 @@ int main() {
         app.appRenderer.scene.ResizeHandleVisible = family >= 0 && !palmMode;
         app.appRenderer.scene.ResizeHandleDragging = surfaceResizer.dragging;
         app.appRenderer.scene.HandleOffset = handleOffset;
-        app.appRenderer.scene.ThirdHandleOffset = thirdHandle.dragging ?
-            OVR::Matrix4f(controlPose).Inverted().Transform(thirdHandle.tip) -
-                OVR::Vector3f(0, thirdHandle.radius, 0) : thirdHandleOffset;
-        app.appRenderer.scene.ResizeHandleOffset = surfaceResizer.dragging ?
-            OVR::Matrix4f(controlPose).Inverted().Transform(surfaceResizer.tip) -
-                OVR::Vector3f(0, surfaceResizer.radius, 0) : resizeHandleOffset;
-        app.appRenderer.scene.HandlePose = controlPose;
+        app.appRenderer.scene.ThirdHandleOffset = rig ? rig->SlaveLocal() : OVR::Vector3f(0);
+        app.appRenderer.scene.ResizeHandleOffset = rig ? rig->sizeLocal : OVR::Vector3f(0);
+        app.appRenderer.scene.HandlePose = family >= 0 ? handlePoses[family] : controlPose;
         if (IsDialMode(mode) || mode == SurfaceMode::OriginalDial) {
             const float degrees = mode == SurfaceMode::OriginalDial ?
                 dialInput.rotationDegrees : thinDialInput.rotationDegrees;

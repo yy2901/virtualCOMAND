@@ -38,7 +38,7 @@ struct Geometry {
     void CreateStage();
     void CreateBox();
     void CreateCylinder();
-    void CreateHemisphere();
+    void CreateHandleBox();
     void CreateWheelQuad();
     void CreateHandMesh(const std::vector<uint16_t>& indices, size_t vertexCount);
     void UpdateHandMesh(const std::vector<OVR::Vector3f>& positions,
@@ -138,7 +138,7 @@ struct Scene {
     Program HandOutlineProgram;
     Geometry Box;
     Geometry Cylinder;
-    Geometry HandleHemisphere;
+    Geometry HandleBox;
     Geometry HandMesh;
     bool HandVisible;
     Program CircleProgram;
