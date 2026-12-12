@@ -27,9 +27,9 @@ The three **Handle** modes start in front of the headset and use three thin, tal
 
 The two new dial variants are thin DJ-style knobs. Only the right thumb and index fingertip contact the knob. Their line angle drives rotation in 15-degree focus steps, while their midpoint displacement selects one of four tilt directions. A quick downward movement selects the focused grid cell. The original dial remains the separate five-finger variant.
 
-In the Clickwheel tab, circle the right index fingertip clockwise or counterclockwise anywhere along the placed plane to cycle focus. The turning gesture uses the fingertip path itself, so it does not need to surround the rendered wheel. Each 30 degrees of path turning is one focus step. A short tap anywhere on the plane selects the focused cell when the finger lifts. The rendered wheel has no directional or center buttons.
+In the Clickwheel tab, circle the right index fingertip clockwise or counterclockwise inside the visible circular surface to cycle focus. The turning gesture uses the fingertip path itself, so it does not need to surround the wheel's center. Each 30 degrees of path turning is one focus step. A short tap inside the circle selects the focused cell when the finger lifts. Leaving the circle cancels the gesture without a tap. The rendered wheel has no directional or center buttons.
 
-In the Touchpad tab, slide the right index fingertip roughly left, right, up, or down anywhere along the placed plane. Each 20 mm of movement along the dominant direction moves focus by one grid cell, clamped at the grid edge. A short tap with less than 10 mm of motion selects the focused cell when the finger lifts. The debug panel shows contact, swipe steps, tap count, and focus.
+In the Touchpad tab, slide the right index fingertip roughly left, right, up, or down inside the visible square. Each 20 mm of movement along the dominant direction moves focus by one grid cell, clamped at the grid edge. A short tap with less than 10 mm of motion selects the focused cell when the finger lifts. Leaving the square cancels the gesture without a tap. The debug panel shows contact, swipe steps, tap count, and focus.
 
 The Clickwheel and Touchpad remain flat. Their surface comes from the three-point Handle placement or the live left palm plane. The debug panel reports tracking, contact, movement and resize state.
 

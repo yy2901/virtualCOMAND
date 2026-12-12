@@ -16,7 +16,7 @@ void ClickwheelInput::Reset() {
 }
 
 void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
-                             const OVR::Posef& pose, XrTime time) {
+                             const OVR::Posef& pose, XrTime time, float radius) {
     tapped = false;
     scrollSteps = 0;
     constexpr XrHandJointEXT tip = XR_HAND_JOINT_INDEX_TIP_EXT;
@@ -28,8 +28,21 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
     const OVR::Vector3f local = OVR::Matrix4f(pose).Inverted().Transform(
         OvrFromXr(hand.jointLocations[tip].pose.position));
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
-    const bool touching = local.y <= tipRadius + 0.008f && local.y >= -0.030f;
+    const bool inside = radius > 0.0f &&
+        local.x * local.x + local.z * local.z <= radius * radius;
     if (local.y > tipRadius + 0.012f) armed = true;
+    if (!inside || local.y < -tipRadius - 0.008f) {
+        // Leaving the circle or passing through its underside is not a tap.
+        contact = false;
+        tapEligible = false;
+        tapCommitted = false;
+        scrolled = false;
+        touchStart = 0;
+        turn.Reset();
+        return;
+    }
+    const bool touching = local.y <= tipRadius + 0.008f &&
+                          local.y >= -tipRadius - 0.008f;
     if (touching && !contact) {
         startX = local.x;
         startZ = local.z;

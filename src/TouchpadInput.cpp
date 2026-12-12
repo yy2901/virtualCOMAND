@@ -16,7 +16,8 @@ void TouchpadInput::Reset() {
 }
 
 void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
-                           const OVR::Posef& pose, XrTime time) {
+                           const OVR::Posef& pose, XrTime time,
+                           float halfExtent) {
     tapped = false;
     horizontalSteps = 0;
     verticalSteps = 0;
@@ -30,9 +31,20 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
     const OVR::Vector3f local = OVR::Matrix4f(pose).Inverted().Transform(
         OvrFromXr(hand.jointLocations[tip].pose.position));
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
-    const bool touching = local.y <= tipRadius + 0.008f &&
-                          local.y >= -0.030f;
+    const bool inside = halfExtent > 0.0f &&
+        std::fabs(local.x) <= halfExtent && std::fabs(local.z) <= halfExtent;
     if (local.y > tipRadius + 0.012f) armed = true;
+    if (!inside || local.y < -tipRadius - 0.008f) {
+        // Crossing the square edge or underside cancels the stroke.
+        contact = false;
+        tapEligible = false;
+        tapCommitted = false;
+        moved = false;
+        touchStart = 0;
+        return;
+    }
+    const bool touching = local.y <= tipRadius + 0.008f &&
+                          local.y >= -tipRadius - 0.008f;
 
     if (touching && !contact) {
         startX = stepX = local.x;

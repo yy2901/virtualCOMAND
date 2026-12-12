@@ -14,7 +14,7 @@ struct TouchpadInput {
 
     void Reset();
     void Update(const XrHandJointLocationsEXT& hand, const OVR::Posef& pose,
-                XrTime time);
+                XrTime time, float halfExtent);
 
 private:
     bool moved = false;

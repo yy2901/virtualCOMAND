@@ -14,7 +14,7 @@ struct ClickwheelInput {
 
     void Reset();
     void Update(const XrHandJointLocationsEXT& hand, const OVR::Posef& pose,
-                XrTime time);
+                XrTime time, float radius);
 
 private:
     PlanarTurn turn;

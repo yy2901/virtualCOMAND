@@ -1550,14 +1550,16 @@ int main() {
         }
         if (IsWheelMode(mode)) {
             if (canInteract) {
-                clickwheel.Update(rightHand, controlPose, frameState.predictedDisplayTime);
+                clickwheel.Update(rightHand, controlPose,
+                                  frameState.predictedDisplayTime, activeRadius);
                 if (clickwheel.scrollSteps)
                     uiFocus = (uiFocus + clickwheel.scrollSteps % 15 + 15) % 15;
                 if (clickwheel.tapped) { uiSelected = uiFocus; ++uiClicks; }
             } else clickwheel.Reset();
         } else if (IsPadMode(mode)) {
             if (canInteract) {
-                touchpad.Update(rightHand, controlPose, frameState.predictedDisplayTime);
+                touchpad.Update(rightHand, controlPose,
+                                frameState.predictedDisplayTime, activeRadius);
                 const int col = uiFocus % 5, row = uiFocus / 5;
                 if (touchpad.horizontalSteps)
                     uiFocus = row * 5 + std::clamp(col + touchpad.horizontalSteps, 0, 4);
