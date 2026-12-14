@@ -27,7 +27,7 @@
   <application
       android:allowBackup="false"
       tools:replace="android:allowBackup"
-      android:label="Virtual COMAND Native"
+      android:label="@string/app_name"
       >
     <meta-data
         android:name="com.oculus.supportedDevices"
