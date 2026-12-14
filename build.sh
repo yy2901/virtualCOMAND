@@ -33,6 +33,7 @@ cp "$repo_dir/android/java/com/oculus/NativeActivity.java" \
 mkdir -p "$sample_dir/res/raw"
 cp "$repo_dir/android/res/raw/focus_shift.mp3" "$sample_dir/res/raw/focus_shift.mp3"
 cp "$repo_dir/android/res/raw/click.mp3" "$sample_dir/res/raw/click.mp3"
+cp "$repo_dir/android/res/raw/wheel_swipe.mp3" "$sample_dir/res/raw/wheel_swipe.mp3"
 
 unity_android="/Applications/Unity/Hub/Editor/6000.6.10f1/PlaybackEngines/AndroidPlayer"
 export ANDROID_HOME="${ANDROID_HOME:-$unity_android/SDK}"

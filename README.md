@@ -17,7 +17,7 @@ Open **Virtual COMAND Native** from Unknown Sources. The original dial is preser
 
 A head-facing dummy UI shows a 5-column, 3-row grid. Focus starts on its center cell. When at least two fingertip spheres touch the dial, the distance-weighted angular movement of all continuously touching fingertips around the dial's vertical axis drives selection. Clockwise motion moves focus to the next cell and counterclockwise motion to the previous cell, wrapping at the ends. Each 18 degrees of tracked rotation is one step. Contact changes retain the input baseline when two or more fingertips remain in contact. Tilt navigation is temporarily disconnected while its gesture is being revised. The dial's forward direction is set by the middle finger's proximal-to-tip axis when the dial is placed.
 
-Focus changes play the short focus sound; selecting a cell plays the separate click sound. Both clips are packaged under [`android/res/raw/`](android/res/raw/).
+Focus changes play the short focus sound, except Wheel multi-finger swipes, which play their own swipe sound. Selecting a cell plays the separate click sound. All three clips are packaged under [`android/res/raw/`](android/res/raw/).
 
 ## Modes and selection
 

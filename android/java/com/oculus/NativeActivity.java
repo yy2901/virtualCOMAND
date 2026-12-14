@@ -25,6 +25,8 @@ public class NativeActivity extends android.app.NativeActivity {
     private volatile boolean focusSoundReady;
     private int clickSoundId;
     private volatile boolean clickSoundReady;
+    private int swipeSoundId;
+    private volatile boolean swipeSoundReady;
 
     @Override
     protected void onCreate(android.os.Bundle state) {
@@ -38,11 +40,14 @@ public class NativeActivity extends android.app.NativeActivity {
         focusSoundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
             if (sampleId == focusSoundId && status == 0) focusSoundReady = true;
             if (sampleId == clickSoundId && status == 0) clickSoundReady = true;
+            if (sampleId == swipeSoundId && status == 0) swipeSoundReady = true;
         });
         focusSoundId = focusSoundPool.load(this,
             com.virtualcomand.nativeopenxr.R.raw.focus_shift, 1);
         clickSoundId = focusSoundPool.load(this,
             com.virtualcomand.nativeopenxr.R.raw.click, 1);
+        swipeSoundId = focusSoundPool.load(this,
+            com.virtualcomand.nativeopenxr.R.raw.wheel_swipe, 1);
     }
 
     public void playFocusSound() {
@@ -55,10 +60,16 @@ public class NativeActivity extends android.app.NativeActivity {
             focusSoundPool.play(clickSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
     }
 
+    public void playSwipeSound() {
+        if (swipeSoundReady && focusSoundPool != null)
+            focusSoundPool.play(swipeSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
+    }
+
     @Override
     protected void onDestroy() {
         focusSoundReady = false;
         clickSoundReady = false;
+        swipeSoundReady = false;
         if (focusSoundPool != null) focusSoundPool.release();
         focusSoundPool = null;
         super.onDestroy();

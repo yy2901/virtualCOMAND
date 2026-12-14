@@ -638,6 +638,8 @@ int main() {
         Env->GetMethodID(activityClass, "playFocusSound", "()V");
     const jmethodID playClickSound =
         Env->GetMethodID(activityClass, "playClickSound", "()V");
+    const jmethodID playSwipeSound =
+        Env->GetMethodID(activityClass, "playSwipeSound", "()V");
     Env->DeleteLocalRef(activityClass);
 
     // Note that AttachCurrentThread will reset the thread name.
@@ -1515,6 +1517,7 @@ int main() {
 
         const int focusBeforeInput = uiFocus;
         const int clicksBeforeInput = uiClicks;
+        bool wheelSwipeFocusChanged = false;
         if (mode == SurfaceMode::OriginalDial) {
             dialInput.Update(rightHand, frameState.predictedDisplayTime);
             const int delta = dialInput.rotationSteps - previousRotationSteps;
@@ -1559,6 +1562,8 @@ int main() {
                     uiFocus = row * 5 + std::clamp(col + clickwheel.horizontalSteps, 0, 4);
                 if (clickwheel.verticalSteps)
                     uiFocus = std::clamp(row - clickwheel.verticalSteps, 0, 2) * 5 + col;
+                wheelSwipeFocusChanged = uiFocus != focusBeforeInput &&
+                    (clickwheel.horizontalSteps || clickwheel.verticalSteps);
                 if (clickwheel.tapped) { uiSelected = uiFocus; ++uiClicks; }
             } else clickwheel.Reset();
         } else if (IsPadMode(mode)) {
@@ -1587,8 +1592,10 @@ int main() {
             if (gesture != Microgesture::None) ++microgestureCount;
         }
 #if defined(XR_USE_PLATFORM_ANDROID)
-        if (uiFocus != focusBeforeInput && playFocusSound)
-            Env->CallVoidMethod(androidApp->activity->clazz, playFocusSound);
+        if (uiFocus != focusBeforeInput) {
+            const jmethodID sound = wheelSwipeFocusChanged ? playSwipeSound : playFocusSound;
+            if (sound) Env->CallVoidMethod(androidApp->activity->clazz, sound);
+        }
         if (uiClicks != clicksBeforeInput && playClickSound)
             Env->CallVoidMethod(androidApp->activity->clazz, playClickSound);
 #endif
