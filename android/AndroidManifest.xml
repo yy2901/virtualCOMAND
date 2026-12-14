@@ -33,7 +33,10 @@
         android:name="com.oculus.supportedDevices"
         android:value="all"
         />
-    <activity android:name="com.apple.android.sdk.authentication.SDKUriHandlerActivity" />
+    <activity
+        android:name="com.apple.android.sdk.authentication.SDKUriHandlerActivity"
+        android:theme="@style/MusicKitAuthTheme"
+        />
     <!-- launchMode is set to singleTask because there should never be multiple copies of the
             app running -->
     <!-- Theme.Black.NoTitleBar.Fullscreen gives solid black instead of a (bad stereoscopic)

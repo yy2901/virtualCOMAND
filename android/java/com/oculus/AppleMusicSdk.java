@@ -27,11 +27,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Native Android MusicKit authorization, personal library, and streaming playback. */
 final class AppleMusicSdk {
     static final int AUTH_REQUEST = 4047;
-    static final String[] SECTIONS = {"Playlists", "Albums", "Artists", "Now Playing"};
+    static final String[] SECTIONS = {"Playlists", "Albums", "Artists"};
+    static final int TABS = 0, SIDEBAR = 1, CENTER = 2, NOW = 3; // focus regions
+    // Apple Music browser tab is temporarily disabled; set to true to re-enable it.
+    static final boolean BROWSER_ENABLED = false;
+    private static final int LAST_TAB = BROWSER_ENABLED ? 1 : 0;
     static final class Item {
         final String id, type, title, subtitle, artwork;
         volatile android.graphics.Bitmap cover;
-        volatile boolean coverRequested;
         Item(JSONObject resource) {
             id = resource.optString("id");
             type = resource.optString("type");
@@ -45,6 +48,39 @@ final class AppleMusicSdk {
         }
     }
 
+    private static final class CachedList {
+        final List<Item> items;
+        final long time;
+        CachedList(List<Item> items, long time) { this.items = items; this.time = time; }
+    }
+    private static final long LIST_TTL_MS = 10 * 60_000;
+    private static final long DISK_MAX_AGE_MS = 7L * 24 * 60 * 60_000;
+    private final java.io.File libraryCacheDir;
+    private final java.util.Map<String, CachedList> listCache =
+        java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, CachedList>(16, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, CachedList> eldest) {
+                return size() > 30;
+            }
+        });
+    private final android.util.LruCache<String, android.graphics.Bitmap> covers =
+        new android.util.LruCache<String, android.graphics.Bitmap>(24 * 1024 * 1024) {
+            @Override protected int sizeOf(String url, android.graphics.Bitmap bitmap) {
+                return bitmap.getByteCount();
+            }
+        };
+    private final java.util.Set<String> coversInFlight =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Map<String, Long> failedCovers =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile String nowArtwork;
+    private volatile int nowButton = 1; // 0 previous, 1 play/pause, 2 next
+    private volatile boolean buttonFocus; // Meta D-pad selects transport buttons.
+    private volatile int region = CENTER;
+    private volatile int tabFocus; // 0 Library, 1 Apple Music browser
+    private volatile int sidebarFocus = 1;
+    private volatile boolean backFocus; // Back button above the cover flow (level > 0).
+    private volatile String heading = SECTIONS[1];
+    private volatile String parentArtistTitle = "";
     private final NativeActivity activity;
     private final AppleMusicApi api;
     private final SharedPreferences prefs;
@@ -68,6 +104,14 @@ final class AppleMusicSdk {
 
     AppleMusicSdk(NativeActivity activity) {
         this.activity = activity;
+        try { // Disk cache for public artwork responses across launches.
+            if (android.net.http.HttpResponseCache.getInstalled() == null)
+                android.net.http.HttpResponseCache.install(
+                    new java.io.File(activity.getCacheDir(), "http"), 32L * 1024 * 1024);
+        } catch (java.io.IOException error) {
+            android.util.Log.w("VirtualCOMAND", "HTTP cache unavailable", error);
+        }
+        libraryCacheDir = new java.io.File(activity.getCacheDir(), "library");
         api = new AppleMusicApi(activity);
         prefs = activity.getSharedPreferences("music_kit", NativeActivity.MODE_PRIVATE);
         auth = AuthenticationFactory.createAuthenticationManager(activity);
@@ -95,6 +139,12 @@ final class AppleMusicSdk {
     boolean playing() { return playing; }
     int progress() { return progress; }
     boolean consumeBrowserRequest() { return requestedBrowser.getAndSet(false); }
+    int nowButton() { return buttonFocus ? nowButton : 1; }
+    int region() { return region; }
+    int tabFocus() { return tabFocus; }
+    int sidebarFocus() { return sidebarFocus; }
+    boolean backFocus() { return backFocus; }
+    String heading() { return heading; }
 
     void login() {
         if (!configured() || loginInProgress) return;
@@ -128,6 +178,7 @@ final class AppleMusicSdk {
                 .putString("storefront", result.getStorefrontId())
                 .putString("apple_storefront", result.getAppleMusicStorefrontId()).apply();
             status = "Loading Apple Music library"; ++version;
+            clearLibraryCache();
             if (player != null)
                 player.getPlaybackStoreConfiguration().notifyTokenChanged(activity, tokens);
             refresh();
@@ -138,46 +189,182 @@ final class AppleMusicSdk {
         return true;
     }
 
+    private static final int SWIPE = 0, CONTINUOUS = 1, META = 2;
+
+    /**
+     * Four focus regions: TABS (Library / Apple Music), SIDEBAR (sections), CENTER (Back and the
+     * cover flow) and NOW (Now Playing).
+     * kind 3: Pad/Wheel multi-finger swipe jumps between regions (horizontal skips in NOW).
+     * kind 1: Pad single-finger movement, continuous D-pad inside and across regions.
+     * kind 0: Wheel dial, linear previous/next: tabs, sections, Back, covers, Now Playing.
+     * kind 4: META D-pad; in NOW, left/right choose a transport button (never seeks).
+     * kind 2: select.
+     */
     void navigate(int kind, int dx, int dy) {
-        if (kind == 3) { // Multi-finger swipe: switch Library section.
-            if (section == 3 && dx != 0) { skip(dx); return; }
-            if (section == 3 && dy > 0) { requestedBrowser.set(true); return; }
-            section = Math.max(0, Math.min(3, section + (dx != 0 ? dx : dy)));
-            level = 0; focus = 0; items = Collections.emptyList(); ++version; refresh(); return;
-        }
-        if (kind == 0 || kind == 1) {
-            if (section == 3) {
-                int delta = kind == 0 ? dx : dx - dy;
-                seek(delta * 4000L);
-            } else {
-                int delta = kind == 0 ? dx : dy != 0 ? -dy : dx;
-                focus = Math.max(0, Math.min(items.size() - 1 + (level > 0 ? 1 : 0), focus + delta));
-                requestVisibleArtwork();
-                ++version;
-            }
-            return;
-        }
+        if (kind == 0) { dial(dx); return; }
+        if (kind == 3) { swipe(dx, dy); return; }
+        if (kind == 1 || kind == 4) { dpad(dx, dy, kind == 4 ? META : CONTINUOUS); return; }
         if (kind != 2) return;
         if (!connected()) { login(); return; }
-        if (section == 3) { togglePlayback(); return; }
-        if (level > 0 && focus == 0) {
-            if (section == 2 && level == 2 && parentArtistId != null) {
-                level = 1; focus = 0; items = Collections.emptyList(); ++version;
-                fetch("v1/me/library/artists/" + android.net.Uri.encode(parentArtistId) +
-                    "/albums?limit=100", section, 1);
-            } else { level = 0; focus = 0; items = Collections.emptyList(); ++version; refresh(); }
-            return;
+        switch (region) {
+            case TABS:
+                if (tabFocus == 1) openBrowser(); else region = CENTER;
+                ++version; return;
+            case SIDEBAR: openSection(sidebarFocus); return;
+            case NOW:
+                if (buttonFocus && nowButton != 1) skip(nowButton == 0 ? -1 : 1);
+                else togglePlayback();
+                return;
+            default: break;
         }
-        if (items.isEmpty()) return;
-        Item item = items.get(Math.min(focus - (level > 0 ? 1 : 0), items.size() - 1));
-        if (level == 0 || section == 2 && level == 1) {
-            open(item); return;
-        }
+        if (backFocus) { goBack(); return; }
+        List<Item> current = items;
+        if (current.isEmpty()) return;
+        Item item = current.get(Math.min(focus, current.size() - 1));
+        if (level == 0 || section == 2 && level == 1) { open(item); return; }
         play(item);
     }
 
+    private void openBrowser() {
+        region = CENTER; tabFocus = 0;
+        if (BROWSER_ENABLED) requestedBrowser.set(true);
+    }
+
+    private void focusRegion(int target) {
+        region = target;
+        if (target != CENTER) backFocus = false;
+        if (target == TABS) tabFocus = 0;
+        if (target == SIDEBAR) sidebarFocus = section;
+        if (target != NOW) { buttonFocus = false; nowButton = 1; }
+    }
+
+    // Up from the cover flow selects Back when there is one, otherwise the tab bar.
+    private void up() {
+        if (region == CENTER && !backFocus && level > 0) backFocus = true;
+        else focusRegion(TABS);
+    }
+
+    private void swipe(int dx, int dy) {
+        buttonFocus = false; nowButton = 1;
+        if (dx == 0 && dy == 0) return;
+        switch (region) {
+            case TABS:
+                if (dx != 0) tabFocus = Math.max(0, Math.min(LAST_TAB, tabFocus + dx));
+                else if (dy > 0) focusRegion(CENTER);
+                else return;
+                break;
+            case SIDEBAR:
+                if (dx > 0) focusRegion(CENTER);
+                else if (dy < 0) focusRegion(TABS);
+                else if (dy > 0) focusRegion(NOW);
+                else return;
+                break;
+            case NOW:
+                if (dx != 0) { skip(dx); return; }
+                if (dy < 0) focusRegion(CENTER); else return;
+                break;
+            default:
+                if (dx < 0) focusRegion(SIDEBAR);
+                else if (dy < 0) up();
+                else if (dy > 0) { if (backFocus) backFocus = false; else focusRegion(NOW); }
+                else return;
+        }
+        ++version;
+    }
+
+    private void dpad(int dx, int dy, int mode) {
+        if (mode != META) { buttonFocus = false; nowButton = 1; }
+        if (dx == 0 && dy == 0) return;
+        switch (region) {
+            case TABS:
+                if (dx != 0) tabFocus = Math.max(0, Math.min(LAST_TAB, tabFocus + dx));
+                else if (dy > 0) focusRegion(CENTER);
+                else return;
+                break;
+            case SIDEBAR:
+                if (dy < 0 && sidebarFocus == 0) focusRegion(TABS);
+                else if (dy > 0 && sidebarFocus == SECTIONS.length - 1) focusRegion(NOW);
+                else if (dy != 0) sidebarFocus += dy > 0 ? 1 : -1;
+                else if (dx > 0) { openSection(sidebarFocus); return; }
+                else return;
+                break;
+            case NOW:
+                if (dy < 0) focusRegion(CENTER);
+                else if (dx == 0) return;
+                else if (mode == META) {
+                    buttonFocus = true; nowButton = Math.max(0, Math.min(2, nowButton + dx));
+                } else { seek(dx * 4000L); return; }
+                break;
+            default:
+                if (backFocus) {
+                    if (dy > 0) backFocus = false;
+                    else if (dy < 0) focusRegion(TABS);
+                    else if (dx < 0) focusRegion(SIDEBAR);
+                    else return;
+                } else if (dx < 0 && focus == 0) focusRegion(SIDEBAR);
+                else if (dx != 0) moveFocus(dx);
+                else if (dy < 0) up();
+                else if (dy > 0) focusRegion(NOW);
+                else return;
+        }
+        ++version;
+    }
+
+    private void dial(int steps) {
+        buttonFocus = false; nowButton = 1;
+        if (region == NOW) {
+            if (steps < 0 && player == null) { focusRegion(CENTER); ++version; }
+            else seek(steps * 4000L);
+            return;
+        }
+        int direction = steps > 0 ? 1 : -1;
+        for (int i = 0; i < Math.abs(steps); ++i) {
+            if (region == TABS) {
+                if (direction > 0 && tabFocus == LAST_TAB) focusRegion(SIDEBAR);
+                else tabFocus = Math.max(0, Math.min(LAST_TAB, tabFocus + direction));
+                if (region == SIDEBAR) sidebarFocus = 0;
+            } else if (region == SIDEBAR) {
+                if (direction < 0 && sidebarFocus == 0) { focusRegion(TABS); tabFocus = LAST_TAB; }
+                else if (direction > 0 && sidebarFocus == SECTIONS.length - 1) {
+                    focusRegion(CENTER); backFocus = level > 0; focus = 0;
+                } else sidebarFocus += direction;
+            } else if (backFocus) {
+                if (direction > 0) backFocus = false;
+                else { focusRegion(SIDEBAR); sidebarFocus = SECTIONS.length - 1; }
+            } else if (direction < 0 && focus == 0) {
+                if (level > 0) backFocus = true;
+                else { focusRegion(SIDEBAR); sidebarFocus = SECTIONS.length - 1; }
+            } else if (direction > 0 && focus >= items.size() - 1) {
+                focusRegion(NOW); break;
+            } else moveFocus(direction);
+        }
+        ++version;
+    }
+
+    private void goBack() {
+        backFocus = false; focus = 0; items = Collections.emptyList();
+        if (section == 2 && level == 2 && parentArtistId != null) {
+            level = 1; heading = parentArtistTitle; ++version;
+            fetch("v1/me/library/artists/" + android.net.Uri.encode(parentArtistId) +
+                "/albums?limit=100", section, 1);
+        } else { level = 0; heading = SECTIONS[section]; ++version; refresh(); }
+    }
+
+    private void moveFocus(int delta) {
+        focus = Math.max(0, Math.min(Math.max(0, items.size() - 1), focus + delta));
+        requestVisibleArtwork();
+    }
+
+    private void openSection(int target) {
+        focusRegion(CENTER);
+        if (target == section && level == 0) { ++version; return; }
+        section = target; level = 0; focus = 0; items = Collections.emptyList();
+        heading = SECTIONS[target];
+        ++version; refresh();
+    }
+
     private void refresh() {
-        if (!connected() || section == 3 || level != 0) return;
+        if (!connected() || level != 0) return;
         status = "Loading " + SECTIONS[section]; ++version;
         final int requestedSection = section;
         final String path = "v1/me/library/" +
@@ -190,38 +377,50 @@ final class AppleMusicSdk {
         final boolean artistAlbum = section == 2 && level == 1;
         String kind = artistAlbum || section == 1 ? "albums" : section == 0 ? "playlists" : "artists";
         String relationship = section == 2 && !artistAlbum ? "albums" : "tracks";
-        if (section == 2 && !artistAlbum) parentArtistId = item.id;
-        level = artistAlbum ? 2 : 1; focus = 0; items = Collections.emptyList();
+        if (section == 2 && !artistAlbum) { parentArtistId = item.id; parentArtistTitle = item.title; }
+        level = artistAlbum ? 2 : 1; focus = 0; backFocus = false; items = Collections.emptyList();
+        heading = item.title;
         status = "Loading " + item.title; ++version;
         fetch("v1/me/library/" + kind + "/" +
             android.net.Uri.encode(item.id) + "/" + relationship + "?limit=100", section, level);
     }
 
+    /**
+     * Stale-while-revalidate: memory, then the app-private disk cache, are shown at once; the
+     * network is only asked when the cached copy is older than LIST_TTL_MS.
+     */
     private void fetch(String path, int requestedSection, int requestedLevel) {
         final int request = requestSequence.incrementAndGet();
+        CachedList cached = listCache.get(path);
+        if (cached != null) show(cached.items, request, requestedSection, requestedLevel, false);
+        if (cached != null && System.currentTimeMillis() - cached.time < LIST_TTL_MS) return;
         worker.execute(() -> {
+            CachedList stored = cached;
+            if (stored == null) {
+                stored = readDisk(path);
+                if (stored != null) {
+                    listCache.put(path, stored);
+                    show(stored.items, request, requestedSection, requestedLevel, false);
+                    if (System.currentTimeMillis() - stored.time < LIST_TTL_MS) return;
+                }
+            }
             try {
-                ArrayList<Item> result = new ArrayList<>();
+                JSONArray raw = new JSONArray();
                 String next = path;
-                while (next != null && result.size() < 200) {
+                while (next != null && raw.length() < 200) {
                     JSONObject response = api.get(next, tokens.getUserToken());
                     JSONArray data = response.optJSONArray("data");
-                    if (data != null) for (int i = 0; i < data.length(); ++i)
-                        result.add(new Item(data.getJSONObject(i)));
+                    if (data != null) for (int i = 0; i < data.length(); ++i) raw.put(data.get(i));
                     next = response.optString("next", null);
                     if (next != null && next.startsWith("/")) next = next.substring(1);
                     if (next != null && !next.startsWith("v1/")) next = null;
                 }
-                if (requestSequence.get() == request &&
-                    section == requestedSection && level == requestedLevel) {
-                    items = Collections.unmodifiableList(result);
-                    focus = 0;
-                    status = result.isEmpty() ? "Your Apple Music library is empty" : "";
-                    ++version;
-                    requestVisibleArtwork();
-                }
+                CachedList fresh = new CachedList(parse(raw), System.currentTimeMillis());
+                listCache.put(path, fresh);
+                writeDisk(path, raw, fresh.time);
+                show(fresh.items, request, requestedSection, requestedLevel, stored != null);
             } catch (Exception error) {
-                if (requestSequence.get() == request) {
+                if (stored == null && requestSequence.get() == request) {
                     status = "Library request failed: " + error.getMessage(); ++version;
                 }
                 android.util.Log.w("VirtualCOMAND", "Apple Music library request failed", error);
@@ -229,43 +428,148 @@ final class AppleMusicSdk {
         });
     }
 
-    private void requestVisibleArtwork() {
-        List<Item> current = items;
-        for (int i = Math.max(0,focus-1); i < Math.min(current.size(),focus+3); ++i) {
-            Item item = current.get(i);
-            if (!item.coverRequested && item.artwork.startsWith("https://")) {
-                item.coverRequested = true;
-                artworkWorker.execute(() -> loadArtwork(item));
-            }
+    private void show(List<Item> loaded, int request, int requestedSection,
+                      int requestedLevel, boolean keepFocus) {
+        if (requestSequence.get() != request ||
+            section != requestedSection || level != requestedLevel) return;
+        String focusedId = keepFocus && focus < items.size() ? items.get(focus).id : null;
+        for (Item item : loaded) if (item.cover == null) item.cover = covers.get(item.artwork);
+        items = loaded;
+        int restored = 0;
+        if (focusedId != null)
+            for (int i = 0; i < loaded.size(); ++i)
+                if (focusedId.equals(loaded.get(i).id)) { restored = i; break; }
+        focus = restored;
+        status = loaded.isEmpty() ? "Your Apple Music library is empty" : "";
+        ++version;
+        requestVisibleArtwork();
+    }
+
+    private static List<Item> parse(JSONArray raw) throws org.json.JSONException {
+        ArrayList<Item> result = new ArrayList<>();
+        for (int i = 0; i < raw.length(); ++i) result.add(new Item(raw.getJSONObject(i)));
+        return Collections.unmodifiableList(result);
+    }
+
+    private java.io.File diskFile(String path) {
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(path.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder name = new StringBuilder();
+            for (int i = 0; i < 16; ++i) name.append(String.format("%02x", hash[i]));
+            return new java.io.File(libraryCacheDir, name + ".json");
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
         }
     }
 
-    private void loadArtwork(Item item) {
-        if (!item.artwork.startsWith("https://")) return;
+    private CachedList readDisk(String path) {
+        java.io.File file = diskFile(path);
+        if (!file.isFile()) return null;
+        try {
+            String json = new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+            JSONObject stored = new JSONObject(json);
+            long time = stored.getLong("time");
+            if (System.currentTimeMillis() - time > DISK_MAX_AGE_MS) return null;
+            return new CachedList(parse(stored.getJSONArray("data")), time);
+        } catch (Exception corrupt) {
+            file.delete();
+            return null;
+        }
+    }
+
+    private void writeDisk(String path, JSONArray raw, long time) {
+        try {
+            if (!libraryCacheDir.isDirectory() && !libraryCacheDir.mkdirs()) return;
+            java.io.File file = diskFile(path);
+            java.io.File temp = new java.io.File(file.getPath() + ".tmp");
+            JSONObject stored = new JSONObject().put("time", time).put("data", raw);
+            java.nio.file.Files.write(temp.toPath(),
+                stored.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (!temp.renameTo(file)) temp.delete();
+        } catch (Exception error) {
+            android.util.Log.w("VirtualCOMAND", "Library cache write failed", error);
+        }
+    }
+
+    private void clearLibraryCache() {
+        listCache.clear();
+        java.io.File[] files = libraryCacheDir.listFiles();
+        if (files != null) for (java.io.File file : files) file.delete();
+    }
+
+    // Only covers near the focus are requested; decoded covers are shared by URL.
+    private void requestVisibleArtwork() {
+        List<Item> current = items;
+        for (int i = Math.max(0,focus-2); i < Math.min(current.size(),focus+4); ++i) {
+            Item item = current.get(i);
+            if (item.cover == null) item.cover = artwork(item.artwork);
+        }
+    }
+
+    private android.graphics.Bitmap artwork(String url) {
+        if (url == null || !url.startsWith("https://")) return null;
+        android.graphics.Bitmap cached = covers.get(url);
+        if (cached != null) return cached;
+        Long failed = failedCovers.get(url);
+        if (failed != null && android.os.SystemClock.uptimeMillis() - failed < 60_000) return null;
+        if (coversInFlight.add(url)) artworkWorker.execute(() -> loadArtwork(url));
+        return null;
+    }
+
+    private void loadArtwork(String url) {
         try {
             java.net.HttpURLConnection connection = (java.net.HttpURLConnection)
-                new java.net.URL(item.artwork).openConnection();
+                new java.net.URL(url).openConnection();
             connection.setConnectTimeout(5000); connection.setReadTimeout(5000);
             try (java.io.InputStream input = connection.getInputStream()) {
-                item.cover = android.graphics.BitmapFactory.decodeStream(input);
+                android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(input);
+                if (bitmap == null) throw new java.io.IOException("Undecodable artwork");
+                covers.put(url, bitmap);
+                failedCovers.remove(url);
+                for (Item item : items)
+                    if (item.cover == null && url.equals(item.artwork)) item.cover = bitmap;
                 ++version;
             } finally { connection.disconnect(); }
-        } catch (Exception ignored) { }
+        } catch (Exception error) {
+            failedCovers.put(url, android.os.SystemClock.uptimeMillis());
+        } finally {
+            coversInFlight.remove(url);
+        }
     }
+
+    android.graphics.Bitmap nowCover() { return artwork(nowArtwork); }
 
     private void ensurePlayer() {
-        if (player == null) player = MediaPlayerControllerFactory.createLocalController(activity, tokens);
+        if (player == null) {
+            System.loadLibrary("c++_shared");
+            System.loadLibrary("appleMusicSDK");
+            player = MediaPlayerControllerFactory.createLocalController(activity, main, tokens);
+        }
     }
 
+    // Queue the whole visible track list so previous/next have neighbours to skip to.
     private void play(Item item) {
         try {
             ensurePlayer();
+            ArrayList<String> ids = new ArrayList<>();
+            int start = 0;
+            for (Item track : items) {
+                if (!track.type.endsWith("songs")) continue;
+                if (track == item) start = ids.size();
+                ids.add(track.id);
+            }
+            if (!item.type.endsWith("songs") || ids.isEmpty()) {
+                ids.clear(); ids.add(item.id); start = 0;
+            }
             LibraryPlaybackQueueItemProvider.Builder builder =
                 new LibraryPlaybackQueueItemProvider.Builder();
-            builder.items(MediaItemType.SONG, item.id);
+            builder.items(MediaItemType.SONG, ids.toArray(new String[0]));
+            builder.startItemIndex(start);
             player.prepare(builder.build(), true);
-            nowTitle = item.title; playing = true; ++version;
-        } catch (RuntimeException error) {
+            nowTitle = item.title; nowArtwork = item.artwork; playing = true; ++version;
+        } catch (RuntimeException | LinkageError error) {
             status = "Apple Music playback failed"; ++version;
             android.util.Log.e("VirtualCOMAND", "MusicKit playback failed", error);
         }
@@ -280,7 +584,10 @@ final class AppleMusicSdk {
     private void skip(int direction) {
         if (player == null) return;
         if (direction > 0 && player.canSkipToNextItem()) player.skipToNextItem();
-        if (direction < 0 && player.canSkipToPreviousItem()) player.skipToPreviousItem();
+        if (direction < 0) {
+            if (player.canSkipToPreviousItem()) player.skipToPreviousItem();
+            else if (player.canSeek()) player.seekToPosition(0);
+        }
         ++version;
     }
 
@@ -293,11 +600,21 @@ final class AppleMusicSdk {
             int nextProgress = duration > 0 ? (int)Math.max(0,
                 Math.min(1000, player.getCurrentPosition() * 1000 / duration)) : 0;
             com.apple.android.music.playback.model.PlayerQueueItem current = player.getCurrentItem();
-            String nextTitle = current == null || current.getItem() == null ? nowTitle :
-                current.getItem().getTitle();
+            com.apple.android.music.playback.model.PlayerMediaItem media =
+                current == null ? null : current.getItem();
+            String nextTitle = media == null ? nowTitle : media.getTitle();
             if (nextTitle == null) nextTitle = nowTitle;
-            if (nextPlaying != playing || nextProgress != progress || !nextTitle.equals(nowTitle)) {
-                playing = nextPlaying; progress = nextProgress; nowTitle = nextTitle; ++version;
+            String nextArtwork = media == null ? null : media.getArtworkUrl(300, 300);
+            if (nextArtwork == null || !nextArtwork.startsWith("https://")) {
+                nextArtwork = nowArtwork;
+                if (!nextTitle.equals(nowTitle))
+                    for (Item item : items)
+                        if (nextTitle.equals(item.title)) { nextArtwork = item.artwork; break; }
+            }
+            if (nextPlaying != playing || nextProgress != progress ||
+                !nextTitle.equals(nowTitle) || !java.util.Objects.equals(nextArtwork, nowArtwork)) {
+                playing = nextPlaying; progress = nextProgress; nowTitle = nextTitle;
+                nowArtwork = nextArtwork; ++version;
             }
         } catch (RuntimeException error) {
             android.util.Log.w("VirtualCOMAND", "MusicKit player state unavailable", error);

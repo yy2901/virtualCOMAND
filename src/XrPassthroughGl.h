@@ -153,6 +153,10 @@ struct Scene {
     float WebTextureTransform[16];
     bool WebActive;
     bool WebReady;
+    // Music panel drawn by Android's hardware canvas into a SurfaceTexture (no CPU readback).
+    GLuint PanelTexture;
+    float PanelTextureTransform[16];
+    bool PanelReady;
     GLuint MenuTexture;
     GLuint WheelTexture;
     GLuint TouchpadTexture;

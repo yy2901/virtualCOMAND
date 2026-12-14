@@ -659,6 +659,10 @@ int main() {
         Env->GetMethodID(activityClass, "updateAppleMusicTexture", "()[F");
     const jmethodID consumeAppleMusicTabRequest =
         Env->GetMethodID(activityClass, "consumeAppleMusicTabRequest", "()I");
+    const jmethodID attachMusicPanelTexture =
+        Env->GetMethodID(activityClass, "attachMusicPanelTexture", "(I)V");
+    const jmethodID updateMusicPanelTexture =
+        Env->GetMethodID(activityClass, "updateMusicPanelTexture", "()[F");
     const jmethodID syncMusicPlayback =
         Env->GetMethodID(activityClass, "syncMusicPlayback", "(IIII)V");
     const jmethodID getMusicPosition =
@@ -975,10 +979,13 @@ int main() {
     int uiFocus = 7;
     MusicNavigation music;
     int activePanelTab = 0; // Library / Apple Music browser.
+    // Apple Music browser tab is temporarily disabled; set to 1 to re-enable it.
+    constexpr int kLastPanelTab = 0;
     bool musicKitConfigured = false;
     int topTabFocus = -1;   // -1: content, 0: Library, 1: Apple Music.
     int sidebarFocus = -1;  // -1: content, 0..2: sections, 3: Now Playing.
     bool webTextureAttached = false;
+    bool panelTextureAttached = false;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
     XrTime menuLastActivity = 0;
@@ -1328,6 +1335,12 @@ int main() {
                 webTextureAttached = !Env->ExceptionCheck();
                 if (Env->ExceptionCheck()) { Env->ExceptionDescribe(); Env->ExceptionClear(); }
             }
+            if (attachMusicPanelTexture && app.appRenderer.scene.PanelTexture != 0) {
+                Env->CallVoidMethod(androidApp->activity->clazz, attachMusicPanelTexture,
+                    static_cast<jint>(app.appRenderer.scene.PanelTexture));
+                panelTextureAttached = !Env->ExceptionCheck();
+                if (Env->ExceptionCheck()) { Env->ExceptionDescribe(); Env->ExceptionClear(); }
+            }
 #endif
             if (handMesh.loaded) {
                 app.appRenderer.scene.CreateHandMesh(handMesh.indices, handMesh.positions.size());
@@ -1570,7 +1583,8 @@ int main() {
             musicUiChanged = true;
         }
         if (activePanelTab == 0 && consumeMusicKitBrowserRequest &&
-            Env->CallBooleanMethod(androidApp->activity->clazz, consumeMusicKitBrowserRequest)) {
+            Env->CallBooleanMethod(androidApp->activity->clazz, consumeMusicKitBrowserRequest) &&
+            kLastPanelTab >= 1) {
             activePanelTab = 1;
             if (setAppleMusicTabActive) Env->CallVoidMethod(
                 androidApp->activity->clazz, setAppleMusicTabActive, JNI_TRUE);
@@ -1579,7 +1593,7 @@ int main() {
         if (consumeAppleMusicTabRequest) {
             const int requested = Env->CallIntMethod(
                 androidApp->activity->clazz, consumeAppleMusicTabRequest);
-            if (requested >= 0 && requested <= 1 && requested != activePanelTab) {
+            if (requested >= 0 && requested <= kLastPanelTab && requested != activePanelTab) {
                 activePanelTab = requested;
                 topTabFocus = requested == 0 ? 0 : -1;
                 if (setAppleMusicTabActive) Env->CallVoidMethod(
@@ -1592,7 +1606,7 @@ int main() {
         auto musicDpad = [&](int horizontal, int vertical) {
             if (topTabFocus >= 0) {
                 const int before = topTabFocus;
-                if (horizontal) topTabFocus = std::clamp(topTabFocus + horizontal, 0, 1);
+                if (horizontal) topTabFocus = std::clamp(topTabFocus + horizontal, 0, kLastPanelTab);
                 if (vertical > 0) { topTabFocus = -1; sidebarFocus = 0; }
                 return before != topTabFocus || sidebarFocus == 0;
             }
@@ -1630,14 +1644,14 @@ int main() {
             const int direction = steps > 0 ? 1 : -1;
             for (int i = 0; i < std::abs(steps); ++i) {
                 if (topTabFocus >= 0) {
-                    if (direction > 0 && topTabFocus == 1) {
+                    if (direction > 0 && topTabFocus == kLastPanelTab) {
                         topTabFocus = -1; sidebarFocus = 0;
                     }
-                    else topTabFocus = std::clamp(topTabFocus + direction, 0, 1);
+                    else topTabFocus = std::clamp(topTabFocus + direction, 0, kLastPanelTab);
                     changed = true;
                 } else if (sidebarFocus >= 0) {
                     if (direction < 0 && sidebarFocus == 0) {
-                        sidebarFocus = -1; topTabFocus = 1;
+                        sidebarFocus = -1; topTabFocus = kLastPanelTab;
                     } else if (direction > 0 && sidebarFocus == 3) {
                         sidebarFocus = -1;
                     } else sidebarFocus = std::clamp(sidebarFocus + direction, 0, 3);
@@ -1852,7 +1866,26 @@ int main() {
         if (mode == SurfaceMode::MetaDpad && !menuOpen && supportsMicrogestures) {
             const Microgesture gesture = AppInput_microgesture();
             const int col = uiFocus % 5, row = uiFocus / 5;
-            switch (gesture) {
+            if (activePanelTab == 0 && musicKitConfigured && gesture != Microgesture::None) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                // MusicKit Library: directions move focus (transport buttons in Now Playing).
+                const int dx = gesture == Microgesture::Left ? -1 :
+                    gesture == Microgesture::Right ? 1 : 0;
+                const int dy = gesture == Microgesture::Forward ? -1 :
+                    gesture == Microgesture::Backward ? 1 : 0;
+                if (gesture == Microgesture::Tap) {
+                    if (navigateMusicKit) Env->CallVoidMethod(
+                        androidApp->activity->clazz, navigateMusicKit, 2, 0, 0);
+                    ++uiClicks;
+                } else if (navigateMusicKit) {
+                    Env->CallVoidMethod(androidApp->activity->clazz, navigateMusicKit, 4, dx, dy);
+                    if (dy) musicSectionChanged = true; else musicFocusChanged = true;
+                }
+#endif
+                lastMicrogesture = gesture == Microgesture::Tap ? "TAP" :
+                    gesture == Microgesture::Left ? "LEFT" : gesture == Microgesture::Right ? "RIGHT" :
+                    gesture == Microgesture::Forward ? "UP" : "DOWN";
+            } else switch (gesture) {
                 case Microgesture::Left: uiFocus = row * 5 + std::max(0, col - 1); lastMicrogesture = "LEFT"; break;
                 case Microgesture::Right: uiFocus = row * 5 + std::min(4, col + 1); lastMicrogesture = "RIGHT"; break;
                 case Microgesture::Forward: uiFocus = std::max(0, row - 1) * 5 + col; lastMicrogesture = "UP"; break;
@@ -1905,7 +1938,8 @@ int main() {
                 }
             }
             if (pixels) Env->DeleteLocalRef(pixels);
-            app.appRenderer.scene.UiDirty = true;
+            // GPU path posts to the panel SurfaceTexture; only the CPU fallback needs an upload.
+            app.appRenderer.scene.UiDirty = !panelTextureAttached;
             if (Env->ExceptionCheck()) {
                 Env->ExceptionDescribe();
                 Env->ExceptionClear();
@@ -2178,6 +2212,17 @@ int main() {
 
 #if defined(XR_USE_PLATFORM_ANDROID)
         app.appRenderer.scene.WebActive = activePanelTab == 1;
+        if (panelTextureAttached && updateMusicPanelTexture) {
+            auto matrix = static_cast<jfloatArray>(Env->CallObjectMethod(
+                androidApp->activity->clazz, updateMusicPanelTexture));
+            if (matrix && Env->GetArrayLength(matrix) == 16) {
+                Env->GetFloatArrayRegion(matrix, 0, 16,
+                    app.appRenderer.scene.PanelTextureTransform);
+                app.appRenderer.scene.PanelReady = true;
+            }
+            if (matrix) Env->DeleteLocalRef(matrix);
+            if (Env->ExceptionCheck()) { Env->ExceptionDescribe(); Env->ExceptionClear(); }
+        }
         if (webTextureAttached && activePanelTab == 1 && updateAppleMusicTexture) {
             auto matrix = static_cast<jfloatArray>(Env->CallObjectMethod(
                 androidApp->activity->clazz, updateAppleMusicTexture));

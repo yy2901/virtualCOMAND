@@ -82,8 +82,16 @@ public class NativeActivity extends android.app.NativeActivity {
                                          progress, mode);
     }
 
+    public void attachMusicPanelTexture(int textureName) {
+        musicPanelRenderer.attachTexture(textureName);
+    }
+
+    public float[] updateMusicPanelTexture() {
+        return musicPanelRenderer.updateTexture();
+    }
+
     public void setAppleMusicTabActive(boolean active) {
-        appleMusicBrowser.setActive(active);
+        appleMusicBrowser.setActive(active && AppleMusicSdk.BROWSER_ENABLED);
     }
 
     public void attachAppleMusicTexture(int textureName) {
@@ -175,6 +183,7 @@ public class NativeActivity extends android.app.NativeActivity {
         if (localPlayer != null) localPlayer.release();
         localPlayer = null;
         if (appleMusicBrowser != null) appleMusicBrowser.destroy();
+        if (musicPanelRenderer != null) musicPanelRenderer.destroy();
         if (musicKit != null) musicKit.destroy();
         super.onDestroy();
     }

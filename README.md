@@ -23,6 +23,26 @@ node tools/generate_apple_music_token.mjs /path/to/AuthKey.p8 TEAM_ID KEY_ID and
 
 The `.p8` key stays outside the project. `music_config.json` is ignored by Git but bundled into local APK builds; regenerate it before expiry. A production build should fetch a short-lived developer token from a server. Apple Music for Android must also be installed on Quest for the official SDK's authentication handoff. The app APK is available from [Apple's CDN](https://apps.mzstatic.com/content/android-apple-music-apk/applemusic.apk); verify its Apple Inc signing certificate before installing. The headset needs an Apple Music subscription for full playback.
 
+The MusicKit login callback (`SDKUriHandlerActivity`) uses the SDK's AppCompat-based `MusicKitAuthTheme`, separately from the OpenXR launcher's fullscreen theme. Without this theme, the sign-in callback can terminate the app with a `Theme.AppCompat` exception.
+
+Before creating the playback controller, the app explicitly loads `c++_shared` and `appleMusicSDK`, as required by Apple's sample, and supplies its main-thread callback handler. Bundling the native libraries alone does not initialize MusicKit playback.
+
+Selecting a song queues every song in the open album or playlist, starting at the selected one, so previous/next work. Now Playing shows the current track's artwork and Previous, Play/Pause and Next buttons.
+
+**The Apple Music browser tab is temporarily disabled** (greyed out and not focusable; no WebView is created). Re-enable it with `AppleMusicSdk.BROWSER_ENABLED` and `kLastPanelTab` in `src/XrPassthrough.cpp`.
+
+Apple Music Library navigation (MusicKit) has four focus regions: the tab bar (Library / Apple Music browser), the section list on the left (Playlists, Albums, Artists), the centre (a Back button above the cover flow) and Now Playing at the bottom. Every level (playlists, albums, artists, an artist's albums, and tracks) is a square 3D cover flow; only the focused cover has a highlight border, and the cover flow dims while another region has focus.
+
+- **Pad and Wheel swipes** jump between regions: left from the centre goes to the sections, right from the sections to the centre, down to Now Playing and up from Now Playing to the centre. Up from the cover flow selects Back when there is one, otherwise the tab bar. In Now Playing, horizontal swipes skip tracks; in the tab bar they choose a tab.
+- **Pad single-finger movement** is a continuous D-pad inside regions and across their edges (left from the first cover reaches the sections, up/down through the sections reaches the tabs or Now Playing, right opens the focused section). In Now Playing it seeks.
+- **Wheel dial** moves linearly through tabs → sections → Back → covers → Now Playing; in Now Playing it seeks.
+- **META** thumb swipes behave like the Pad D-pad; in Now Playing left/right choose Previous, Play/Pause or Next and never seek.
+- A tap selects the focused item: a tab (Apple Music opens the browser), a section, Back, a cover (opens it or plays the track) or, in Now Playing, play/pause (or the focused META button).
+
+The Library panel is drawn by Android's hardware-accelerated Canvas into a `SurfaceTexture` that OpenXR samples directly as an external texture, like the Apple Music browser tab: there is no per-frame pixel readback, JNI copy or texture upload. Cover flows use a real perspective Y-rotation. A software bitmap path remains only as a fallback before the surface is ready.
+
+Artwork is lazy-loaded only for covers near the focus, with a 24 MB in-memory cache shared by URL, a 32 MB on-disk HTTP cache, de-duplicated in-flight requests and a one-minute back-off after a failed download. Library lists are cached in memory and in the app's private cache directory (up to seven days): a cached list is shown immediately and refreshed from the Apple Music API in the background only when it is older than 10 minutes, keeping the focused item. Signing in again clears the list cache. The disk HTTP cache is not used for Apple Music API requests.
+
 Open **Virtual COMAND Native** from Unknown Sources. The original dial is preserved as the default mode. Put controllers down, straighten and spread all five right-hand fingers, then hold steady for one second to place or replace it over the palm. Bent fingers cannot start placement. The five fingertips define its placement plane and size. Its original multi-finger rotation and hand movement behavior remains available.
 
 A head-facing music panel has three upper sections (Playlists, Albums, Artists) with album-level Cover Flow and track lists. Now Playing spans the bottom row. The Library tab uses Apple's Android MusicKit SDK to sign in and the Apple Music API to load the user's playlists, albums, artists, and tracks; MediaPlayback streams selected library songs. Without a developer token, the offline prototype remains available: Marc Brauner's Sad But Ambitious EP, Kaikobad's Cascade EP, No_4mat's City Boy, and six more releases use the bundled `Xeno-Tone.mp3`. Spotify is not connected. The panel uses [Work Sans](https://github.com/weiweihuanghuang/Work-Sans) under the SIL Open Font License 1.1. The original dial's five-finger input is unchanged.

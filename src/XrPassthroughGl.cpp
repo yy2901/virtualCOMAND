@@ -35,6 +35,7 @@ Copyright	:	Copyright (c) Facebook Technologies, LLC and its affiliates. All rig
 #include <time.h>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -1169,6 +1170,10 @@ void Scene::Clear() {
     std::fill(std::begin(WebTextureTransform), std::end(WebTextureTransform), 0.0f);
     WebTextureTransform[0] = WebTextureTransform[5] =
         WebTextureTransform[10] = WebTextureTransform[15] = 1.0f;
+    PanelTexture = 0;
+    PanelReady = false;
+    std::copy(std::begin(WebTextureTransform), std::end(WebTextureTransform),
+              std::begin(PanelTextureTransform));
     MenuTexture = 0;
     WheelTexture = 0;
     TouchpadTexture = 0;
@@ -1362,12 +1367,14 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
 #if defined(ANDROID)
-    GL(glGenTextures(1, &WebTexture));
-    GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, WebTexture));
-    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
-    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
-    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    for (GLuint* texture : {&WebTexture, &PanelTexture}) {
+        GL(glGenTextures(1, texture));
+        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, *texture));
+        GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+        GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+        GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+        GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    }
     GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
 #endif
     GL(glGenTextures(1, &MenuTexture));
@@ -1472,6 +1479,7 @@ void Scene::Destroy() {
     GL(glDeleteTextures(1, &DebugTexture));
     GL(glDeleteTextures(1, &UiTexture));
     GL(glDeleteTextures(1, &WebTexture));
+    if (PanelTexture) GL(glDeleteTextures(1, &PanelTexture));
     GL(glDeleteTextures(1, &MenuTexture));
     GL(glDeleteTextures(1, &WheelTexture));
     GL(glDeleteTextures(1, &TouchpadTexture));
@@ -1666,7 +1674,7 @@ static void UploadUiTexture(Scene& scene, bool menu) {
 
 void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
     UploadDebugTexture(scene);
-    UploadUiTexture(scene, false);
+    if (!scene.PanelReady) UploadUiTexture(scene, false);
     UploadUiTexture(scene, true);
     // Update the scene matrices.
     GL(glBindBuffer(GL_UNIFORM_BUFFER, scene.SceneMatrices));
@@ -1839,7 +1847,12 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         }
     }
     {
-        auto& prg = scene.DebugProgram;
+#if defined(ANDROID)
+        const bool gpuPanel = scene.PanelReady && scene.WebProgram.Program != 0;
+#else
+        const bool gpuPanel = false;
+#endif
+        auto& prg = gpuPanel ? scene.WebProgram : scene.DebugProgram;
         GL(glUseProgram(prg.Program));
         GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
         GL(glBindBufferBase(GL_UNIFORM_BUFFER,
@@ -1849,11 +1862,21 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
             1, GL_TRUE, &model.M[0][0]));
         GL(glActiveTexture(GL_TEXTURE0));
+#if defined(ANDROID)
+        if (gpuPanel) {
+            GL(glUniformMatrix4fv(glGetUniformLocation(prg.Program, "WebTexMatrix"),
+                1, GL_FALSE, scene.PanelTextureTransform));
+            GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, scene.PanelTexture));
+        } else
+#endif
         GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
         GL(glDisable(GL_DEPTH_TEST));
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
         GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount, GL_UNSIGNED_SHORT, nullptr));
+#if defined(ANDROID)
+        if (gpuPanel) GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
+#endif
         GL(glBindTexture(GL_TEXTURE_2D, 0));
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));

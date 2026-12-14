@@ -40,6 +40,7 @@ final class AppleMusicApi {
         HttpURLConnection connection = (HttpURLConnection)
             new URL("https://api.music.apple.com/" + path).openConnection();
         connection.setRequestMethod("GET");
+        connection.setUseCaches(false); // Personal library responses stay off disk.
         connection.setRequestProperty("Authorization", "Bearer " + developerToken);
         if (musicUserToken != null && !musicUserToken.isEmpty())
             connection.setRequestProperty("Music-User-Token", musicUserToken);
