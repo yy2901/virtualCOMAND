@@ -13,21 +13,27 @@ import android.graphics.Typeface;
 
 /** Monochrome glass UI drawn into the OpenXR panel texture. */
 final class MusicPanelRenderer {
-    static final int WIDTH = 640, HEIGHT = 400;
+    static final int WIDTH = 1280, HEIGHT = 800;
     private final Bitmap bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
     private final Canvas canvas = new Canvas(bitmap);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final AppleMusicBrowser browser;
+    private final AppleMusicSdk musicKit;
+    private int renderedBrowserVersion = -1;
+    private int renderedSdkVersion = -1;
     private final Typeface regular, bold;
     private final Bitmap[] covers = new Bitmap[MusicLibrary.ALBUMS.length];
     private float displayFocus = 0, intro = 0;
     private float glow = 0;
-    private int oldSection = -1, oldLevel = -1, oldFocus = -1;
+    private int oldSection = -1, oldLevel = -1, oldFocus = -1, oldTab = -1;
     private int fadingSection = -1;
     private long glowStartNanos = 0;
     private long lastNanos = 0;
     private boolean animating = true;
 
-    MusicPanelRenderer(Context context) {
+    MusicPanelRenderer(Context context, AppleMusicBrowser browser, AppleMusicSdk musicKit) {
+        this.browser = browser;
+        this.musicKit = musicKit;
         Typeface font;
         try { font = Typeface.createFromAsset(context.getAssets(), "fonts/WorkSans-Regular.ttf"); }
         catch (RuntimeException missing) { font = Typeface.create("sans-serif", Typeface.NORMAL); }
@@ -40,7 +46,10 @@ final class MusicPanelRenderer {
         }
     }
 
-    boolean isAnimating() { return animating; }
+    boolean isAnimating() {
+        return animating || browser.version() != renderedBrowserVersion && oldTab == 1 ||
+            musicKit.version() != renderedSdkVersion && oldTab == 0;
+    }
     private static int gray(int value) { return Color.rgb(value, value, value); }
 
     private void box(float x, float y, float w, float h, float r, int color) {
@@ -100,15 +109,16 @@ final class MusicPanelRenderer {
         paint.setStyle(Paint.Style.FILL);
     }
 
-    private void navigation(int section) {
+    private void navigation(int section, int sidebarFocus) {
         box(12,53,140,235,16,0xff10161e);
         text("LIBRARY",26,80,11,gray(185),true,110);
         for (int i=0; i<3; ++i) {
             int y=93+i*60;
-            if (i==section) glass(21,y,122,49,11,true);
-            else box(21,y,122,49,11,0xff17202a);
+            if (i==sidebarFocus) glass(21,y,122,49,11,true);
+            else box(21,y,122,49,11,i==section?0xff293746:0xff17202a);
             text(MusicLibrary.SECTIONS[i],32,y+30,14,
-                i==section?Color.WHITE:gray(176),i==section,102);
+                i==section||i==sidebarFocus?Color.WHITE:gray(176),
+                i==section||i==sidebarFocus,102);
         }
     }
 
@@ -189,16 +199,79 @@ final class MusicPanelRenderer {
         text(playing?"Ⅱ":"▶",555,352,23,Color.WHITE,true,40);
     }
 
-    int[] render(int section, int level, int focus, int artist, int activeAlbum,
-                 int selectedTrack, int playing, int progress, int mode) {
+    private void musicKitPanel() {
+        box(12,53,140,235,16,0xff10161e);
+        for (int i=0; i<4; ++i) {
+            int y=66+i*53;
+            if (musicKit.section()==i) glass(20,y,124,43,10,true);
+            else box(20,y,124,43,10,0xff192430);
+            text(AppleMusicSdk.SECTIONS[i],28,y+28,13,Color.WHITE,
+                musicKit.section()==i,110);
+        }
+        box(164,53,464,235,17,0xff111922);
+        if (!musicKit.connected()) {
+            text(musicKit.status(),190,127,17,Color.WHITE,true,410);
+            glass(206,158,366,65,14,true);
+            text("CONNECT APPLE MUSIC",230,198,20,Color.WHITE,true,330);
+        } else {
+            java.util.List<AppleMusicSdk.Item> entries=musicKit.items();
+            int focus=musicKit.focus(), level=musicKit.level();
+            if (musicKit.section()==3) {
+                text("NOW PLAYING",185,90,14,0xffb7c9d8,true,280);
+                text(musicKit.nowTitle(),185,160,25,Color.WHITE,true,415);
+            } else if (level==0 && musicKit.section()!=2 && !entries.isEmpty()) {
+                int start=Math.max(0,Math.min(entries.size()-1,focus)-1);
+                for (int i=0;i<3 && start+i<entries.size();++i) {
+                    AppleMusicSdk.Item item=entries.get(start+i);
+                    int x=180+i*146;
+                    if (start+i==focus) glass(x-3,63,139,206,10,true);
+                    else box(x-3,63,139,206,10,0xff1b2734);
+                    if (item.cover!=null) {
+                        paint.setShader(null); paint.setColor(Color.WHITE);
+                        canvas.drawBitmap(item.cover,null,new RectF(x,72,x+128,200),paint);
+                    } else box(x,72,128,128,8,0xff324252);
+                    text(item.title,x+5,227,15,Color.WHITE,true,120);
+                    text(item.subtitle,x+5,249,11,0xffa3b4c3,false,120);
+                }
+            } else {
+                int start=Math.max(0,focus-2);
+                int count=entries.size()+(level>0?1:0);
+                for (int i=start;i<Math.min(count,start+5);++i) {
+                    int y=65+(i-start)*43;
+                    if (i==focus) glass(178,y,435,40,9,true);
+                    else box(178,y,435,40,9,0xff1a2633);
+                    AppleMusicSdk.Item item=i==0 && level>0?null:
+                        entries.get(i-(level>0?1:0));
+                    text(item==null?"‹ Back":item.title,191,y+26,15,Color.WHITE,i==focus,392);
+                }
+            }
+            if (!musicKit.status().isEmpty())
+                text(musicKit.status(),184,279,11,0xffbdcdd8,false,426);
+        }
+        box(12,302,616,86,16,0xff151f2b);
+        text("NOW PLAYING",31,328,11,0xff9db0c0,true,140);
+        text(musicKit.nowTitle(),31,361,19,Color.WHITE,true,474);
+        box(180,375,330,3,1,0xff53606c);
+        box(180,375,330*musicKit.progress()/1000f,3,1,0xffeaf7ff);
+        if (musicKit.section()==3) glass(540,317,69,55,12,true);
+        text(musicKit.playing()?"Ⅱ":"▶",558,353,23,Color.WHITE,true,35);
+        renderedSdkVersion=musicKit.version();
+    }
+
+    int[] render(int activeTab, int tabFocus, int sidebarFocus,
+                 int section, int level, int focus,
+                 int artist, int activeAlbum, int selectedTrack, int playing,
+                 int progress, int mode) {
         long now=System.nanoTime();
         float dt=lastNanos==0?0.016f:Math.min(0.05f,(now-lastNanos)/1_000_000_000.0f);
         lastNanos=now;
-        if (section!=oldSection || level!=oldLevel || focus!=oldFocus) {
+        if (section!=oldSection || level!=oldLevel || focus!=oldFocus || activeTab!=oldTab) {
             fadingSection=oldSection;
             glowStartNanos=now;
             oldFocus=focus;
+            if (activeTab!=oldTab) intro=0;
         }
+        oldTab=activeTab;
         if (section!=oldSection || level!=oldLevel) {
             oldSection=section; oldLevel=level;
             displayFocus=focus-(section==2&&level==1?1:0); intro=0;
@@ -209,31 +282,52 @@ final class MusicPanelRenderer {
         animating=Math.abs((focus-(section==2&&level==1?1:0))-displayFocus)>0.012f || intro<1 || glow<1;
 
         canvas.drawColor(0xff080b10);
+        canvas.save();
+        canvas.scale(2f,2f);
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(0,0,WIDTH,HEIGHT,
+        paint.setShader(new LinearGradient(0,0,640,400,
             0xff202934,0xff080a0e,Shader.TileMode.CLAMP));
-        canvas.drawRect(0,0,WIDTH,HEIGHT,paint); paint.setShader(null);
-        box(0,0,WIDTH,3,0,0xffe4edf3);
-        text("COMAND  /  MUSIC",17,35,19,Color.WHITE,true,275);
-        navigation(section);
-        box(164,53,464,235,18,0xff111922);
-        if (section==2 && level==0) artists(focus);
-        else if (section!=3 && (section==2?level==2:level==1))
-            tracks(activeAlbum,focus);
-        else albums(section==3?1:section,artist,section==3?0:focus);
-        nowPlaying(activeAlbum,selectedTrack,progress,playing!=0,section==3);
-        if (glow<1 && fadingSection>=0 && fadingSection!=section) {
-            RectF previous=fadingSection==3 ?
-                new RectF(12,302,628,388) :
-                new RectF(21,93+fadingSection*60,143,142+fadingSection*60);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2);
-            paint.setColor(Color.argb((int)((1-glow)*150),180,220,255));
-            canvas.drawRoundRect(previous,12,12,paint);
-            paint.setStyle(Paint.Style.FILL);
+        canvas.drawRect(0,0,640,400,paint); paint.setShader(null);
+        box(0,0,640,3,0,0xffe4edf3);
+        for (int i=0; i<2; ++i) {
+            int x=i==0?12:171, w=i==0?140:164;
+            if (tabFocus==i) glass(x,8,w,35,10,true);
+            else box(x,8,w,35,10,i==activeTab?0xff2b3846:0xff131a23);
+            text(i==0?"LIBRARY":"APPLE MUSIC",x+13,31,13,Color.WHITE,
+                i==activeTab,w-25);
+            if (i==activeTab) box(x+10,40,w-20,2,1,0xffd8eaff);
         }
-        if (intro<1)
-            box(164,53,464,235,18,Color.argb((int)((1-intro)*100),3,7,12));
+        text("COMAND",523,32,14,gray(172),true,105);
+        if (activeTab==1) {
+            box(12,53,616,338,12,0xff10161e);
+            if (!browser.status().isEmpty())
+                text(browser.status(),32,220,18,Color.WHITE,true,565);
+            renderedBrowserVersion=browser.version();
+        } else if (musicKit.configured()) {
+            musicKitPanel();
+        } else {
+            navigation(section,sidebarFocus);
+            box(164,53,464,235,18,0xff111922);
+            if (section==2 && level==0) artists(focus);
+            else if (section!=3 && (section==2?level==2:level==1))
+                tracks(activeAlbum,focus);
+            else albums(section==3?1:section,artist,section==3?0:focus);
+            nowPlaying(activeAlbum,selectedTrack,progress,playing!=0,
+                section==3||sidebarFocus==3);
+            if (glow<1 && fadingSection>=0 && fadingSection!=section) {
+                RectF previous=fadingSection==3 ?
+                    new RectF(12,302,628,388) :
+                    new RectF(21,93+fadingSection*60,143,142+fadingSection*60);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2);
+                paint.setColor(Color.argb((int)((1-glow)*150),180,220,255));
+                canvas.drawRoundRect(previous,12,12,paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+        }
+        if (intro<1) box(12,53,616,338,12,
+            Color.argb((int)((1-intro)*85),3,7,12));
+        canvas.restore();
         int[] pixels=new int[WIDTH*HEIGHT];
         bitmap.getPixels(pixels,0,WIDTH,0,0,WIDTH,HEIGHT);
         return pixels;

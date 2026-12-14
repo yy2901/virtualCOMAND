@@ -13,9 +13,21 @@ The build downloads a pinned revision of Meta's [OpenXR SDK](https://github.com/
 
 On this machine, the script defaults to Unity's bundled Android SDK, NDK, and JDK as generic build tools only. Set `ANDROID_HOME`, `ANDROID_NDK_HOME`, and `JAVA_HOME` to use another installation. Android platform 34 and build tools 36.0.0 are needed.
 
+### Apple Music setup
+
+Download Apple's **Android MusicKit SDK** from [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Android+MusicKit). Copy `MusicKitAuth-release-1.1.5.aar` and `MediaPlayback-release-1.1.4.aar` to `android/libs/`. The AARs are ignored by Git. Generate a 30-day developer token locally with:
+
+```sh
+node tools/generate_apple_music_token.mjs /path/to/AuthKey.p8 TEAM_ID KEY_ID android/assets/music_config.json
+```
+
+The `.p8` key stays outside the project. `music_config.json` is ignored by Git but bundled into local APK builds; regenerate it before expiry. A production build should fetch a short-lived developer token from a server. Apple Music for Android must also be installed on Quest for the official SDK's authentication handoff. The app APK is available from [Apple's CDN](https://apps.mzstatic.com/content/android-apple-music-apk/applemusic.apk); verify its Apple Inc signing certificate before installing. The headset needs an Apple Music subscription for full playback.
+
 Open **Virtual COMAND Native** from Unknown Sources. The original dial is preserved as the default mode. Put controllers down, straighten and spread all five right-hand fingers, then hold steady for one second to place or replace it over the palm. Bent fingers cannot start placement. The five fingertips define its placement plane and size. Its original multi-finger rotation and hand movement behavior remains available.
 
-A head-facing music panel has three upper sections (Playlists, Albums, Artists) with album-level Cover Flow and track lists. Now Playing spans the bottom row. The offline library includes Marc Brauner's Sad But Ambitious EP, Kaikobad's Cascade EP, No_4mat's City Boy, and six more releases. Covers were downloaded from each release's official Bandcamp page and are bundled in `android/assets/covers/`; source URLs are in `MusicLibrary.java`. All listed tracks currently play the same user-provided `Xeno-Tone.mp3` from `android/assets/audio/` while the controls are prototyped. Apple Music and Spotify catalog login are not connected. The panel uses [Work Sans](https://github.com/weiweihuanghuang/Work-Sans) under the SIL Open Font License 1.1. The original dial's five-finger input is unchanged.
+A head-facing music panel has three upper sections (Playlists, Albums, Artists) with album-level Cover Flow and track lists. Now Playing spans the bottom row. The Library tab uses Apple's Android MusicKit SDK to sign in and the Apple Music API to load the user's playlists, albums, artists, and tracks; MediaPlayback streams selected library songs. Without a developer token, the offline prototype remains available: Marc Brauner's Sad But Ambitious EP, Kaikobad's Cascade EP, No_4mat's City Boy, and six more releases use the bundled `Xeno-Tone.mp3`. Spotify is not connected. The panel uses [Work Sans](https://github.com/weiweihuanghuang/Work-Sans) under the SIL Open Font License 1.1. The original dial's five-finger input is unchanged.
+
+The panel has **Library** and **Apple Music** tabs at the top. The Apple Music tab remains a browser at `https://music.apple.com/`, rendered through a VirtualDisplay-backed SurfaceTexture and sampled directly by OpenXR without per-frame bitmap readback. Android WebView keeps its app data and DOM storage; the app flushes cookies on page load and pause. Selecting a web text field requests the Android system keyboard.
 
 Focus changes play the short focus sound, except Wheel multi-finger swipes, which play their own swipe sound. Selecting a cell plays the separate click sound. All three clips are packaged under [`android/res/raw/`](android/res/raw/).
 
@@ -27,9 +39,9 @@ The three **Handle** modes start in front of the headset and use three thin, tal
 
 The two new dial variants are thin DJ-style knobs. Only the right thumb and index fingertip contact the knob. Their line angle drives rotation in 15-degree focus steps, while their midpoint displacement selects one of four tilt directions. A quick downward movement selects the focused grid cell. The original dial remains the separate five-finger variant.
 
-In the Clickwheel tab, circle the right index fingertip clockwise or counterclockwise inside the visible circular surface to move focus within the current upper section. Swipe two or more fingertips left/right to switch upper sections; swipe down to Now Playing and up to return. In Now Playing, circling seeks through the shared local audio, left/right multi-finger swipes skip tracks, and a single-finger tap plays or pauses.
+In the Clickwheel tab, circle the right index fingertip clockwise or counterclockwise inside the visible circular surface to move through Library items. Multi-finger swipes switch Library sections. In Now Playing, circling seeks, left/right multi-finger swipes skip tracks, and a single-finger tap plays or pauses. In the Apple Music browser tab, the wheel follows web element tab order, swipes choose the nearest element in the requested direction, and tap activates it.
 
-In the Touchpad tab, slide the right index fingertip inside the visible square to move focus within the current upper section. Two or more fingertips swiped together switch sections. In Now Playing, single-finger movement seeks, horizontal multi-finger swipes skip tracks, and a tap plays or pauses.
+In the Touchpad tab, both a multi-finger swipe and each single-finger movement step act as directional-pad input. In Now Playing, single-finger movement seeks, horizontal multi-finger swipes skip tracks, and a tap plays or pauses. In the Apple Music tab, both gestures move focus geometrically among visible web controls.
 
 The Clickwheel and Touchpad remain flat. Their surface comes from the three-point Handle placement or the live left palm plane. The debug panel reports tracking, contact, movement and resize state.
 

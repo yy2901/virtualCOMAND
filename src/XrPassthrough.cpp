@@ -642,7 +642,23 @@ int main() {
     const jmethodID playSwipeSound =
         Env->GetMethodID(activityClass, "playSwipeSound", "()V");
     const jmethodID renderMusicPanel =
-        Env->GetMethodID(activityClass, "renderMusicPanel", "(IIIIIIIII)[I");
+        Env->GetMethodID(activityClass, "renderMusicPanel", "(IIIIIIIIIIII)[I");
+    const jmethodID setAppleMusicTabActive =
+        Env->GetMethodID(activityClass, "setAppleMusicTabActive", "(Z)V");
+    const jmethodID navigateAppleMusic =
+        Env->GetMethodID(activityClass, "navigateAppleMusic", "(III)V");
+    const jmethodID isMusicKitConfigured =
+        Env->GetMethodID(activityClass, "isMusicKitConfigured", "()Z");
+    const jmethodID navigateMusicKit =
+        Env->GetMethodID(activityClass, "navigateMusicKit", "(III)V");
+    const jmethodID consumeMusicKitBrowserRequest =
+        Env->GetMethodID(activityClass, "consumeMusicKitBrowserRequest", "()Z");
+    const jmethodID attachAppleMusicTexture =
+        Env->GetMethodID(activityClass, "attachAppleMusicTexture", "(I)V");
+    const jmethodID updateAppleMusicTexture =
+        Env->GetMethodID(activityClass, "updateAppleMusicTexture", "()[F");
+    const jmethodID consumeAppleMusicTabRequest =
+        Env->GetMethodID(activityClass, "consumeAppleMusicTabRequest", "()I");
     const jmethodID syncMusicPlayback =
         Env->GetMethodID(activityClass, "syncMusicPlayback", "(IIII)V");
     const jmethodID getMusicPosition =
@@ -958,6 +974,11 @@ int main() {
     bool handleSizeInitialized[3]{};
     int uiFocus = 7;
     MusicNavigation music;
+    int activePanelTab = 0; // Library / Apple Music browser.
+    bool musicKitConfigured = false;
+    int topTabFocus = -1;   // -1: content, 0: Library, 1: Apple Music.
+    int sidebarFocus = -1;  // -1: content, 0..2: sections, 3: Now Playing.
+    bool webTextureAttached = false;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
     XrTime menuLastActivity = 0;
@@ -1300,6 +1321,14 @@ int main() {
         if (!app.appRenderer.scene.IsCreated()) {
             // Create the scene.
             app.appRenderer.scene.Create();
+#if defined(XR_USE_PLATFORM_ANDROID)
+            if (attachAppleMusicTexture && app.appRenderer.scene.WebTexture != 0) {
+                Env->CallVoidMethod(androidApp->activity->clazz,
+                    attachAppleMusicTexture, static_cast<jint>(app.appRenderer.scene.WebTexture));
+                webTextureAttached = !Env->ExceptionCheck();
+                if (Env->ExceptionCheck()) { Env->ExceptionDescribe(); Env->ExceptionClear(); }
+            }
+#endif
             if (handMesh.loaded) {
                 app.appRenderer.scene.CreateHandMesh(handMesh.indices, handMesh.positions.size());
             }
@@ -1335,7 +1364,7 @@ int main() {
             headPose.Rotation.Rotate(OVR::Vector3f(0, 0, -1.2f));
         app.appRenderer.scene.DebugPose = headPose;
         app.appRenderer.scene.DebugPose.Translation +=
-            headPose.Rotation.Rotate(OVR::Vector3f(0, 0.45f, -1.2f));
+            headPose.Rotation.Rotate(OVR::Vector3f(0, 0.55f, -1.2f));
 
         XrHandJointLocationEXT leftJoints[XR_HAND_JOINT_COUNT_EXT]{};
         XrHandJointLocationsEXT leftHand{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
@@ -1534,6 +1563,129 @@ int main() {
         bool musicFocusChanged = false;
         bool musicSectionChanged = false;
         bool musicUiChanged = false;
+#if defined(XR_USE_PLATFORM_ANDROID)
+        if (!musicKitConfigured && isMusicKitConfigured &&
+            Env->CallBooleanMethod(androidApp->activity->clazz, isMusicKitConfigured)) {
+            musicKitConfigured = true;
+            musicUiChanged = true;
+        }
+        if (activePanelTab == 0 && consumeMusicKitBrowserRequest &&
+            Env->CallBooleanMethod(androidApp->activity->clazz, consumeMusicKitBrowserRequest)) {
+            activePanelTab = 1;
+            if (setAppleMusicTabActive) Env->CallVoidMethod(
+                androidApp->activity->clazz, setAppleMusicTabActive, JNI_TRUE);
+            musicUiChanged = true;
+        }
+        if (consumeAppleMusicTabRequest) {
+            const int requested = Env->CallIntMethod(
+                androidApp->activity->clazz, consumeAppleMusicTabRequest);
+            if (requested >= 0 && requested <= 1 && requested != activePanelTab) {
+                activePanelTab = requested;
+                topTabFocus = requested == 0 ? 0 : -1;
+                if (setAppleMusicTabActive) Env->CallVoidMethod(
+                    androidApp->activity->clazz, setAppleMusicTabActive,
+                    requested == 1 ? JNI_TRUE : JNI_FALSE);
+                musicUiChanged = true;
+            }
+        }
+#endif
+        auto musicDpad = [&](int horizontal, int vertical) {
+            if (topTabFocus >= 0) {
+                const int before = topTabFocus;
+                if (horizontal) topTabFocus = std::clamp(topTabFocus + horizontal, 0, 1);
+                if (vertical > 0) { topTabFocus = -1; sidebarFocus = 0; }
+                return before != topTabFocus || sidebarFocus == 0;
+            }
+            if (sidebarFocus >= 0) {
+                const int before = sidebarFocus;
+                if (vertical) sidebarFocus = std::clamp(sidebarFocus + vertical, 0, 3);
+                if (horizontal > 0) {
+                    const int target = sidebarFocus;
+                    sidebarFocus = -1;
+                    music.OpenSection(target);
+                    return true;
+                }
+                if (horizontal < 0) {
+                    sidebarFocus = -1; topTabFocus = 0; return true;
+                }
+                return before != sidebarFocus;
+            }
+            if (music.section == 3) {
+                if (vertical < 0) { sidebarFocus = 2; return true; }
+                return horizontal ? music.SkipTrack(horizontal) : false;
+            }
+            if (horizontal < 0 && music.focus == 0) {
+                sidebarFocus = music.section; return true;
+            }
+            if (music.section != 3 && music.OnTracks() && vertical)
+                return music.MoveFocus(vertical);
+            if (music.section != 3 && music.level == 0 && horizontal)
+                return music.MoveFocus(horizontal);
+            if (vertical < 0) { topTabFocus = 0; return true; }
+            if (vertical > 0) return music.OpenSection(3);
+            return false;
+        };
+        auto musicTabOrder = [&](int steps) {
+            bool changed = false;
+            const int direction = steps > 0 ? 1 : -1;
+            for (int i = 0; i < std::abs(steps); ++i) {
+                if (topTabFocus >= 0) {
+                    if (direction > 0 && topTabFocus == 1) {
+                        topTabFocus = -1; sidebarFocus = 0;
+                    }
+                    else topTabFocus = std::clamp(topTabFocus + direction, 0, 1);
+                    changed = true;
+                } else if (sidebarFocus >= 0) {
+                    if (direction < 0 && sidebarFocus == 0) {
+                        sidebarFocus = -1; topTabFocus = 1;
+                    } else if (direction > 0 && sidebarFocus == 3) {
+                        sidebarFocus = -1;
+                    } else sidebarFocus = std::clamp(sidebarFocus + direction, 0, 3);
+                    changed = true;
+                } else if (music.section == 3) {
+                    changed |= music.MoveFocus(direction);
+                } else if (direction < 0 && music.focus == 0) {
+                    sidebarFocus = 3;
+                    changed = true;
+                } else changed |= music.MoveFocus(direction);
+            }
+            return changed;
+        };
+        auto selectPanel = [&]() {
+            if (activePanelTab == 1) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                if (navigateAppleMusic) Env->CallVoidMethod(
+                    androidApp->activity->clazz, navigateAppleMusic, 2, 0, 0);
+#endif
+                return true;
+            }
+            if (musicKitConfigured) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                if (navigateMusicKit) Env->CallVoidMethod(
+                    androidApp->activity->clazz, navigateMusicKit, 2, 0, 0);
+#endif
+                return true;
+            }
+            if (topTabFocus >= 0) {
+                if (topTabFocus != activePanelTab) {
+                    activePanelTab = topTabFocus;
+                    topTabFocus = -1;
+#if defined(XR_USE_PLATFORM_ANDROID)
+                    if (setAppleMusicTabActive) Env->CallVoidMethod(
+                        androidApp->activity->clazz, setAppleMusicTabActive,
+                        activePanelTab == 1 ? JNI_TRUE : JNI_FALSE);
+#endif
+                } else topTabFocus = -1;
+                return true;
+            }
+            if (sidebarFocus >= 0) {
+                const int target = sidebarFocus;
+                sidebarFocus = -1;
+                music.OpenSection(target);
+                return true;
+            }
+            return music.Select();
+        };
         if (mode == SurfaceMode::OriginalDial) {
             dialInput.Update(rightHand, frameState.predictedDisplayTime);
             const int delta = dialInput.rotationSteps - previousRotationSteps;
@@ -1571,35 +1723,109 @@ int main() {
             if (canInteract) {
                 clickwheel.Update(rightHand, controlPose,
                                   frameState.predictedDisplayTime, activeRadius);
-                if (clickwheel.scrollSteps)
-                    musicFocusChanged |= music.MoveFocus(clickwheel.scrollSteps);
-                if (clickwheel.horizontalSteps || clickwheel.verticalSteps)
-                    musicSectionChanged |= music.SwipeSection(
-                        clickwheel.horizontalSteps, -clickwheel.verticalSteps);
-                if (clickwheel.tapped && music.Select()) {
+                if (activePanelTab == 1) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                    if (navigateAppleMusic && clickwheel.scrollSteps)
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateAppleMusic, 0, clickwheel.scrollSteps, 0);
+                    if (navigateAppleMusic &&
+                        (clickwheel.horizontalSteps || clickwheel.verticalSteps))
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateAppleMusic, 1, clickwheel.horizontalSteps,
+                            -clickwheel.verticalSteps);
+#endif
+                    musicFocusChanged |= clickwheel.scrollSteps != 0;
+                    musicSectionChanged |= clickwheel.horizontalSteps != 0 ||
+                        clickwheel.verticalSteps != 0;
+                } else if (musicKitConfigured) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                    if (navigateMusicKit && clickwheel.scrollSteps)
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateMusicKit, 0, clickwheel.scrollSteps, 0);
+                    if (navigateMusicKit &&
+                        (clickwheel.horizontalSteps || clickwheel.verticalSteps))
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateMusicKit, 3, clickwheel.horizontalSteps,
+                            -clickwheel.verticalSteps);
+#endif
+                    musicFocusChanged |= clickwheel.scrollSteps != 0;
+                    musicSectionChanged |= clickwheel.horizontalSteps != 0 ||
+                        clickwheel.verticalSteps != 0;
+                } else {
+                    if (clickwheel.scrollSteps)
+                        musicFocusChanged |= musicTabOrder(clickwheel.scrollSteps);
+                    if (clickwheel.horizontalSteps || clickwheel.verticalSteps)
+                        musicSectionChanged |= musicDpad(
+                            clickwheel.horizontalSteps, -clickwheel.verticalSteps);
+                }
+                if (clickwheel.tapped && selectPanel()) {
                     uiSelected = music.focus;
                     ++uiClicks;
-                    musicUiChanged = true;
+                    if (activePanelTab == 0 && !musicKitConfigured || topTabFocus >= 0)
+                        musicUiChanged = true;
                 }
             } else clickwheel.Reset();
         } else if (IsPadMode(mode)) {
             if (canInteract) {
                 touchpad.Update(rightHand, controlPose,
                                 frameState.predictedDisplayTime, activeRadius);
-                if (touchpad.horizontalSteps || touchpad.verticalSteps)
-                    musicFocusChanged |= music.MoveFocus(
-                        touchpad.horizontalSteps - touchpad.verticalSteps);
-                if (touchpad.swipeHorizontalSteps || touchpad.swipeVerticalSteps)
-                    musicSectionChanged |= music.SwipeSection(
-                        touchpad.swipeHorizontalSteps, -touchpad.swipeVerticalSteps);
-                if (touchpad.tapped && music.Select()) {
+                if (activePanelTab == 1) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                    if (navigateAppleMusic &&
+                        (touchpad.horizontalSteps || touchpad.verticalSteps))
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateAppleMusic, 1, touchpad.horizontalSteps,
+                            -touchpad.verticalSteps);
+                    if (navigateAppleMusic &&
+                        (touchpad.swipeHorizontalSteps || touchpad.swipeVerticalSteps))
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateAppleMusic, 1, touchpad.swipeHorizontalSteps,
+                            -touchpad.swipeVerticalSteps);
+#endif
+                    musicFocusChanged |= touchpad.horizontalSteps != 0 ||
+                        touchpad.verticalSteps != 0;
+                    musicSectionChanged |= touchpad.swipeHorizontalSteps != 0 ||
+                        touchpad.swipeVerticalSteps != 0;
+                } else if (musicKitConfigured) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                    if (navigateMusicKit &&
+                        (touchpad.horizontalSteps || touchpad.verticalSteps))
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateMusicKit, 1, touchpad.horizontalSteps,
+                            -touchpad.verticalSteps);
+                    if (navigateMusicKit &&
+                        (touchpad.swipeHorizontalSteps || touchpad.swipeVerticalSteps))
+                        Env->CallVoidMethod(androidApp->activity->clazz,
+                            navigateMusicKit, 3, touchpad.swipeHorizontalSteps,
+                            -touchpad.swipeVerticalSteps);
+#endif
+                    musicFocusChanged |= touchpad.horizontalSteps != 0 ||
+                        touchpad.verticalSteps != 0;
+                    musicSectionChanged |= touchpad.swipeHorizontalSteps != 0 ||
+                        touchpad.swipeVerticalSteps != 0;
+                } else {
+                    if (touchpad.horizontalSteps || touchpad.verticalSteps) {
+                        if (music.section == 3 && topTabFocus < 0 && sidebarFocus < 0)
+                            musicFocusChanged |= music.MoveFocus(
+                                touchpad.horizontalSteps - touchpad.verticalSteps);
+                        else musicFocusChanged |= musicDpad(
+                            touchpad.horizontalSteps, -touchpad.verticalSteps);
+                    }
+                    if (touchpad.swipeHorizontalSteps || touchpad.swipeVerticalSteps)
+                        musicSectionChanged |= musicDpad(
+                            touchpad.swipeHorizontalSteps,
+                            -touchpad.swipeVerticalSteps);
+                }
+                if (touchpad.tapped && selectPanel()) {
                     uiSelected = music.focus;
                     ++uiClicks;
-                    musicUiChanged = true;
+                    if (activePanelTab == 0 && !musicKitConfigured || topTabFocus >= 0)
+                        musicUiChanged = true;
                 }
             } else touchpad.Reset();
         }
-        musicUiChanged |= musicFocusChanged || musicSectionChanged;
+        if (activePanelTab == 0 && !musicKitConfigured)
+            musicUiChanged |= musicFocusChanged || musicSectionChanged;
 #if defined(XR_USE_PLATFORM_ANDROID)
         if (getMusicPosition && music.playing &&
             MusicNavigation::HasAudio(music.activeAlbum, music.selectedTrack) &&
@@ -1607,7 +1833,7 @@ int main() {
             const int current = Env->CallIntMethod(androidApp->activity->clazz, getMusicPosition);
             if (current >= 0 && current != music.progress) {
                 music.progress = current;
-                musicUiChanged = true;
+                if (activePanelTab == 0) musicUiChanged = true;
             }
         }
         if (syncMusicPlayback &&
@@ -1620,7 +1846,9 @@ int main() {
                 music.progress);
         }
 #endif
-        if (IsWheelMode(mode) || IsPadMode(mode)) uiFocus = music.focus;
+        if (IsWheelMode(mode) || IsPadMode(mode))
+            uiFocus = topTabFocus >= 0 ? topTabFocus :
+                sidebarFocus >= 0 ? sidebarFocus : music.focus;
         if (mode == SurfaceMode::MetaDpad && !menuOpen && supportsMicrogestures) {
             const Microgesture gesture = AppInput_microgesture();
             const int col = uiFocus % 5, row = uiFocus / 5;
@@ -1648,7 +1876,8 @@ int main() {
             handMesh.positions, handMesh.normals, handMesh.visible);
         app.appRenderer.scene.SetUiFocus(uiFocus);
         app.appRenderer.scene.SetUiMode(static_cast<int>(mode));
-        app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
+        if (activePanelTab == 0 && !musicKitConfigured)
+            app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
         if (musicUiChanged) app.appRenderer.scene.UiDirty = true;
 #if defined(XR_USE_PLATFORM_ANDROID)
         const bool animatingPanel = isMusicPanelAnimating &&
@@ -1656,11 +1885,13 @@ int main() {
         if ((app.appRenderer.scene.UiDirty || animatingPanel) && renderMusicPanel) {
             auto pixels = static_cast<jintArray>(Env->CallObjectMethod(
                 androidApp->activity->clazz, renderMusicPanel,
+                activePanelTab, activePanelTab == 0 ? topTabFocus : -1,
+                activePanelTab == 0 ? sidebarFocus : -1,
                 music.section, music.level, music.focus, music.artist,
                 music.activeAlbum, music.selectedTrack, music.playing ? 1 : 0,
                 music.progress,
                 static_cast<int>(mode)));
-            constexpr int panelPixels = 640 * 400;
+            constexpr int panelPixels = 1280 * 800;
             if (pixels && Env->GetArrayLength(pixels) == panelPixels) {
                 std::vector<jint> argb(panelPixels);
                 Env->GetIntArrayRegion(pixels, 0, panelPixels, argb.data());
@@ -1945,6 +2176,20 @@ int main() {
                 waitInfo.timeout * (1E-9));
         }
 
+#if defined(XR_USE_PLATFORM_ANDROID)
+        app.appRenderer.scene.WebActive = activePanelTab == 1;
+        if (webTextureAttached && activePanelTab == 1 && updateAppleMusicTexture) {
+            auto matrix = static_cast<jfloatArray>(Env->CallObjectMethod(
+                androidApp->activity->clazz, updateAppleMusicTexture));
+            if (matrix && Env->GetArrayLength(matrix) == 16) {
+                Env->GetFloatArrayRegion(matrix, 0, 16,
+                    app.appRenderer.scene.WebTextureTransform);
+                app.appRenderer.scene.WebReady = true;
+            }
+            if (matrix) Env->DeleteLocalRef(matrix);
+            if (Env->ExceptionCheck()) { Env->ExceptionDescribe(); Env->ExceptionClear(); }
+        }
+#endif
         app.appRenderer.RenderFrame(frameIn);
 
         XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO, NULL};

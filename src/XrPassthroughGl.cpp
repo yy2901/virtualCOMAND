@@ -890,6 +890,18 @@ static const char DEBUG_FRAGMENT_SHADER[] =
     "out vec4 outColor;\n"
     "void main() { outColor = texture(Texture0, uv); }\n";
 
+#if defined(ANDROID)
+static const char WEB_FRAGMENT_SHADER[] =
+    "#extension GL_OES_EGL_image_external_essl3 : require\n"
+    "precision mediump float;\n"
+    "in vec2 uv;\n"
+    "uniform samplerExternalOES Texture0;\n"
+    "uniform mat4 WebTexMatrix;\n"
+    "out vec4 outColor;\n"
+    "void main() { vec2 st = (WebTexMatrix * vec4(uv.x, 1.0 - uv.y, 0.0, 1.0)).xy;"
+    " outColor = texture(Texture0, st); }\n";
+#endif
+
 static const char STAGE_VERTEX_SHADER[] =
     "#define NUM_VIEWS 2\n"
     "#define VIEW_ID gl_ViewID_OVR\n"
@@ -1146,10 +1158,17 @@ void Scene::Clear() {
     HandVisible = false;
     CircleProgram.Clear();
     DebugProgram.Clear();
+    WebProgram.Clear();
     DebugQuad.Clear();
     WheelQuad.Clear();
     DebugTexture = 0;
     UiTexture = 0;
+    WebTexture = 0;
+    WebActive = false;
+    WebReady = false;
+    std::fill(std::begin(WebTextureTransform), std::end(WebTextureTransform), 0.0f);
+    WebTextureTransform[0] = WebTextureTransform[5] =
+        WebTextureTransform[10] = WebTextureTransform[15] = 1.0f;
     MenuTexture = 0;
     WheelTexture = 0;
     TouchpadTexture = 0;
@@ -1312,6 +1331,11 @@ void Scene::Create() {
     if (!DebugProgram.Create(DEBUG_VERTEX_SHADER, DEBUG_FRAGMENT_SHADER)) {
         ALOGE("Failed to compile debug panel program");
     }
+#if defined(ANDROID)
+    if (!WebProgram.Create(DEBUG_VERTEX_SHADER, WEB_FRAGMENT_SHADER)) {
+        ALOGE("Failed to compile external WebView texture program");
+    }
+#endif
     struct DebugVertex { float position[3]; float uv[2]; };
     const DebugVertex vertices[4] = {
         {{-0.32f, 0.17f, 0}, {0, 0}}, {{0.32f, 0.17f, 0}, {1, 0}},
@@ -1337,6 +1361,15 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
+#if defined(ANDROID)
+    GL(glGenTextures(1, &WebTexture));
+    GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, WebTexture));
+    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    GL(glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
+#endif
     GL(glGenTextures(1, &MenuTexture));
     GL(glBindTexture(GL_TEXTURE_2D, MenuTexture));
     GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 640, 400, 0, GL_RGBA,
@@ -1348,7 +1381,7 @@ void Scene::Create() {
     GL(glBindTexture(GL_TEXTURE_2D, 0));
     GL(glGenTextures(1, &UiTexture));
     GL(glBindTexture(GL_TEXTURE_2D, UiTexture));
-    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 640, 400, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
+    GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1280, 800, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
@@ -1433,10 +1466,12 @@ void Scene::Destroy() {
     if (HandMesh.VertexBuffer != 0) HandMesh.Destroy();
     CircleProgram.Destroy();
     DebugProgram.Destroy();
+    WebProgram.Destroy();
     DebugQuad.Destroy();
     WheelQuad.Destroy();
     GL(glDeleteTextures(1, &DebugTexture));
     GL(glDeleteTextures(1, &UiTexture));
+    GL(glDeleteTextures(1, &WebTexture));
     GL(glDeleteTextures(1, &MenuTexture));
     GL(glDeleteTextures(1, &WheelTexture));
     GL(glDeleteTextures(1, &TouchpadTexture));
@@ -1521,9 +1556,10 @@ static void UploadDebugTexture(Scene& scene) {
 static void UploadUiTexture(Scene& scene, bool menu) {
     if (menu ? !scene.MenuDirty : !scene.UiDirty) return;
     constexpr int width = 640, height = 400;
-    if (!menu && scene.MusicPixels.size() == width * height * 4) {
+    constexpr int musicWidth = 1280, musicHeight = 800;
+    if (!menu && scene.MusicPixels.size() == musicWidth * musicHeight * 4) {
         GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
-        GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
+        GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, musicWidth, musicHeight,
                            GL_RGBA, GL_UNSIGNED_BYTE, scene.MusicPixels.data()));
         GL(glBindTexture(GL_TEXTURE_2D, 0));
         scene.UiDirty = false;
@@ -1809,7 +1845,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glBindBufferBase(GL_UNIFORM_BUFFER,
             prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
         Matrix4f model = Matrix4f(scene.UiPose) *
-            Matrix4f::Scaling(1.5f, 1.66f, 1.0f);
+            Matrix4f::Scaling(1.90f, 2.05f, 1.0f);
         GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
             1, GL_TRUE, &model.M[0][0]));
         GL(glActiveTexture(GL_TEXTURE0));
@@ -1822,6 +1858,33 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));
     }
+#if defined(ANDROID)
+    if (scene.WebActive && scene.WebReady && scene.WebProgram.Program != 0) {
+        auto& prg = scene.WebProgram;
+        GL(glUseProgram(prg.Program));
+        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+        OVR::Posef webPose = scene.UiPose;
+        webPose.Translation += webPose.Rotation.Rotate(
+            OVR::Vector3f(0.0f, -0.0383f, 0.004f));
+        const Matrix4f model = Matrix4f(webPose) *
+            Matrix4f::Scaling(1.829f, 1.732f, 1.0f);
+        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            1, GL_TRUE, &model.M[0][0]));
+        const GLint texMatrix = glGetUniformLocation(prg.Program, "WebTexMatrix");
+        GL(glUniformMatrix4fv(texMatrix, 1, GL_FALSE, scene.WebTextureTransform));
+        GL(glActiveTexture(GL_TEXTURE0));
+        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, scene.WebTexture));
+        GL(glDisable(GL_DEPTH_TEST));
+        GL(glDisable(GL_BLEND));
+        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount,
+            GL_UNSIGNED_SHORT, nullptr));
+        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
+        GL(glBindVertexArray(0));
+        GL(glUseProgram(0));
+    }
+#endif
     if (scene.MenuOpen) {
         auto& prg = scene.DebugProgram;
         GL(glUseProgram(prg.Program));

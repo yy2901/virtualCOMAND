@@ -28,13 +28,17 @@ public class NativeActivity extends android.app.NativeActivity {
     private int swipeSoundId;
     private volatile boolean swipeSoundReady;
     private MusicPanelRenderer musicPanelRenderer;
+    private AppleMusicBrowser appleMusicBrowser;
+    private AppleMusicSdk musicKit;
     private android.media.MediaPlayer localPlayer;
     private int localAlbum = -1, localTrack = -1;
 
     @Override
     protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
-        musicPanelRenderer = new MusicPanelRenderer(this);
+        appleMusicBrowser = new AppleMusicBrowser(this);
+        musicKit = new AppleMusicSdk(this);
+        musicPanelRenderer = new MusicPanelRenderer(this, appleMusicBrowser, musicKit);
         android.media.AudioAttributes attributes = new android.media.AudioAttributes.Builder()
             .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -69,11 +73,49 @@ public class NativeActivity extends android.app.NativeActivity {
             focusSoundPool.play(swipeSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
     }
 
-    public int[] renderMusicPanel(int section, int level, int focus, int artist,
-                                  int activeAlbum, int selectedTrack,
-                                  int playing, int progress, int mode) {
-        return musicPanelRenderer.render(section, level, focus, artist,
-                                         activeAlbum, selectedTrack, playing, progress, mode);
+    public int[] renderMusicPanel(int activeTab, int tabFocus, int sidebarFocus,
+                                  int section, int level, int focus, int artist, int activeAlbum,
+                                  int selectedTrack, int playing, int progress, int mode) {
+        return musicPanelRenderer.render(activeTab, tabFocus, sidebarFocus,
+                                         section, level, focus,
+                                         artist, activeAlbum, selectedTrack, playing,
+                                         progress, mode);
+    }
+
+    public void setAppleMusicTabActive(boolean active) {
+        appleMusicBrowser.setActive(active);
+    }
+
+    public void attachAppleMusicTexture(int textureName) {
+        appleMusicBrowser.attachTexture(textureName);
+    }
+
+    public float[] updateAppleMusicTexture() {
+        return appleMusicBrowser.updateTexture();
+    }
+
+    public void navigateAppleMusic(int kind, int dx, int dy) {
+        appleMusicBrowser.navigate(kind, dx, dy);
+    }
+
+    public int consumeAppleMusicTabRequest() {
+        return appleMusicBrowser.consumeRequestedTab();
+    }
+
+    public boolean isMusicKitConfigured() { return musicKit != null && musicKit.configured(); }
+
+    public void navigateMusicKit(int kind, int dx, int dy) {
+        if (musicKit != null) musicKit.navigate(kind, dx, dy);
+    }
+
+    public boolean consumeMusicKitBrowserRequest() {
+        return musicKit != null && musicKit.consumeBrowserRequest();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode,
+                                              android.content.Intent data) {
+        if (musicKit == null || !musicKit.onActivityResult(requestCode, data))
+            super.onActivityResult(requestCode, resultCode, data);
     }
 
     public void syncMusicPlayback(int album, int track, int playing, int progress) {
@@ -114,7 +156,13 @@ public class NativeActivity extends android.app.NativeActivity {
     }
 
     public boolean isMusicPanelAnimating() {
+        if (musicKit != null) musicKit.pump();
         return musicPanelRenderer.isAnimating();
+    }
+
+    @Override protected void onPause() {
+        if (appleMusicBrowser != null) appleMusicBrowser.flush();
+        super.onPause();
     }
 
     @Override
@@ -126,6 +174,8 @@ public class NativeActivity extends android.app.NativeActivity {
         focusSoundPool = null;
         if (localPlayer != null) localPlayer.release();
         localPlayer = null;
+        if (appleMusicBrowser != null) appleMusicBrowser.destroy();
+        if (musicKit != null) musicKit.destroy();
         super.onDestroy();
     }
 }

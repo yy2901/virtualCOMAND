@@ -34,6 +34,20 @@ cp "$repo_dir/android/java/com/oculus/MusicPanelRenderer.java" \
   "$sample_dir/java/com/oculus/MusicPanelRenderer.java"
 cp "$repo_dir/android/java/com/oculus/MusicLibrary.java" \
   "$sample_dir/java/com/oculus/MusicLibrary.java"
+cp "$repo_dir/android/java/com/oculus/AppleMusicBrowser.java" \
+  "$sample_dir/java/com/oculus/AppleMusicBrowser.java"
+cp "$repo_dir/android/java/com/oculus/AppleMusicApi.java" \
+  "$sample_dir/java/com/oculus/AppleMusicApi.java"
+cp "$repo_dir/android/java/com/oculus/AppleMusicSdk.java" \
+  "$sample_dir/java/com/oculus/AppleMusicSdk.java"
+mkdir -p "$sample_dir/Projects/Android/libs"
+cp "$repo_dir"/android/libs/*.aar "$sample_dir/Projects/Android/libs/"
+mkdir -p "$sample_dir/assets"
+if [[ -f "$repo_dir/android/assets/music_config.json" ]]; then
+  cp "$repo_dir/android/assets/music_config.json" "$sample_dir/assets/music_config.json"
+else
+  rm -f "$sample_dir/assets/music_config.json"
+fi
 mkdir -p "$sample_dir/assets/fonts"
 cp "$repo_dir/android/assets/fonts/WorkSans-Regular.ttf" \
   "$sample_dir/assets/fonts/WorkSans-Regular.ttf"

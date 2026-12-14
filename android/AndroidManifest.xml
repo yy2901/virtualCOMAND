@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     package="com.virtualcomand.nativeopenxr"
     android:versionCode="1"
     android:versionName="1.0"
@@ -21,14 +22,18 @@
       />
   <uses-feature android:name="oculus.software.handtracking" android:required="false" />
   <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <queries><package android:name="com.apple.android.music" /></queries>
   <application
       android:allowBackup="false"
+      tools:replace="android:allowBackup"
       android:label="Virtual COMAND Native"
       >
     <meta-data
         android:name="com.oculus.supportedDevices"
         android:value="all"
         />
+    <activity android:name="com.apple.android.sdk.authentication.SDKUriHandlerActivity" />
     <!-- launchMode is set to singleTask because there should never be multiple copies of the
             app running -->
     <!-- Theme.Black.NoTitleBar.Fullscreen gives solid black instead of a (bad stereoscopic)

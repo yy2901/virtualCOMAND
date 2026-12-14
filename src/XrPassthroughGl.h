@@ -20,6 +20,7 @@
 
 #if defined(ANDROID)
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
 #else
 #include "Render/GlWrapperWin32.h"
 #endif // defined(ANDROID)
@@ -143,10 +144,15 @@ struct Scene {
     bool HandVisible;
     Program CircleProgram;
     Program DebugProgram;
+    Program WebProgram;
     Geometry DebugQuad;
     Geometry WheelQuad;
     GLuint DebugTexture;
     GLuint UiTexture;
+    GLuint WebTexture;
+    float WebTextureTransform[16];
+    bool WebActive;
+    bool WebReady;
     GLuint MenuTexture;
     GLuint WheelTexture;
     GLuint TouchpadTexture;

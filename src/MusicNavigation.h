@@ -46,6 +46,13 @@ struct MusicNavigation {
         if (section == 2 && level == 0) return 3;
         return AlbumCountHere() + (section == 2 ? 1 : 0);
     }
+    bool OpenSection(int target) {
+        if (target < 0 || target > 3) return false;
+        if (target != 3) previousSection = target;
+        const bool changed = section != target || level != 0 || focus != 0;
+        section = target; level = 0; focus = 0;
+        return changed;
+    }
 
     bool SwipeSection(int horizontal, int vertical) {
         if (section == 3) {

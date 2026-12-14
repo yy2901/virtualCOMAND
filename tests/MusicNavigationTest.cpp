@@ -25,4 +25,6 @@ int main() {
     assert(MusicNavigation::HasAudio(8, 1));
     assert(MusicNavigation::HasAudio(3, 6));
     assert(!MusicNavigation::HasAudio(3, 10));
+    assert(nav.OpenSection(3) && nav.section == 3 && nav.focus == 0);
+    assert(nav.OpenSection(1) && nav.section == 1 && nav.level == 0);
 }
