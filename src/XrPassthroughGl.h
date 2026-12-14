@@ -136,6 +136,7 @@ struct Scene {
     Geometry Axes;
     Program BoxProgram;
     Program DialProgram;
+    Program HandleProgram;
     Program HandOutlineProgram;
     Geometry Box;
     Geometry Cylinder;
@@ -160,6 +161,7 @@ struct Scene {
     GLuint MenuTexture;
     GLuint WheelTexture;
     GLuint TouchpadTexture;
+    GLuint ResetTexture;
     std::vector<uint8_t> MusicPixels;
     char DebugText[256];
     bool DebugDirty;
@@ -189,6 +191,10 @@ struct Scene {
     OVR::Vector3f ThirdHandleOffset;
     OVR::Vector3f ResizeHandleOffset;
     OVR::Posef HandlePose;
+    bool ResetVisible;
+    OVR::Posef ResetPose;
+    float ResetHalfWidth;
+    float ResetHalfLength;
 };
 
 struct AppRenderer {

@@ -40,7 +40,9 @@ public class NativeActivity extends android.app.NativeActivity {
         musicKit = new AppleMusicSdk(this);
         musicPanelRenderer = new MusicPanelRenderer(this, appleMusicBrowser, musicKit);
         android.media.AudioAttributes attributes = new android.media.AudioAttributes.Builder()
-            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            // USAGE_GAME follows media volume; sonification is silenced when
+            // the headset's system sounds are muted.
+            .setUsage(android.media.AudioAttributes.USAGE_GAME)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build();
         focusSoundPool = new android.media.SoundPool.Builder()

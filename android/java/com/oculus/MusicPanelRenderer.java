@@ -355,6 +355,8 @@ final class MusicPanelRenderer {
                     text(musicKit.status(),184,180,15,0xffbdcdd8,false,426);
             }
         }
+        // Locked Now Playing highlights the panel only; a tap unlocks the transport.
+        boolean nowLocked=region==AppleMusicSdk.NOW && !musicKit.nowEngaged();
         if (region==AppleMusicSdk.NOW) glass(12,302,616,86,16,true);
         else box(12,302,616,86,16,0xff151f2b);
         android.graphics.Bitmap nowCover=musicKit.nowCover();
@@ -366,13 +368,16 @@ final class MusicPanelRenderer {
             canvas.drawBitmap(nowCover,null,new RectF(24,312,90,378),paint);
             canvas.restore();
         } else box(24,312,66,66,8,0xff324252);
-        text("NOW PLAYING",104,328,11,0xff9db0c0,true,140);
+        text(nowLocked?"NOW PLAYING  \u00b7  TAP TO CONTROL":"NOW PLAYING",
+            104,328,11,0xff9db0c0,true,340);
         text(musicKit.nowTitle(),104,358,18,Color.WHITE,true,340);
         box(104,372,340,3,1,0xff53606c);
-        box(104,372,340*musicKit.progress()/1000f,3,1,0xffeaf7ff);
+        box(104,372,340*musicKit.progress()/1000f,3,1,
+            region==AppleMusicSdk.NOW && !nowLocked ? 0xff5ee4d2 : 0xffeaf7ff);
         for (int i=0;i<3;++i) {
             float x=458+i*56;
-            if (region==AppleMusicSdk.NOW && musicKit.nowButton()==i) glass(x,317,50,55,12,true);
+            if (region==AppleMusicSdk.NOW && !nowLocked && musicKit.nowButton()==i)
+                glass(x,317,50,55,12,true);
             else box(x,317,50,55,12,0xff1c2834);
             transportIcon(i,x+25,344.5f,musicKit.playing());
         }

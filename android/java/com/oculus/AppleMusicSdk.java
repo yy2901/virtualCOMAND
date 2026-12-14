@@ -75,6 +75,8 @@ final class AppleMusicSdk {
     private volatile String nowArtwork;
     private volatile int nowButton = 1; // 0 previous, 1 play/pause, 2 next
     private volatile boolean buttonFocus; // Meta D-pad selects transport buttons.
+    // Dial/Wheel/Pad: Now Playing ignores seek/skip until a tap unlocks it.
+    private volatile boolean nowEngaged;
     private volatile int region = CENTER;
     private volatile int tabFocus; // 0 Library, 1 Apple Music browser
     private volatile int sidebarFocus = 1;
@@ -140,6 +142,7 @@ final class AppleMusicSdk {
     int progress() { return progress; }
     boolean consumeBrowserRequest() { return requestedBrowser.getAndSet(false); }
     int nowButton() { return buttonFocus ? nowButton : 1; }
+    boolean nowEngaged() { return nowEngaged; }
     int region() { return region; }
     int tabFocus() { return tabFocus; }
     int sidebarFocus() { return sidebarFocus; }
@@ -198,13 +201,15 @@ final class AppleMusicSdk {
      * kind 1: Pad single-finger movement, continuous D-pad inside and across regions.
      * kind 0: Wheel dial, linear previous/next: tabs, sections, Back, covers, Now Playing.
      * kind 4: META D-pad; in NOW, left/right choose a transport button (never seeks).
-     * kind 2: select.
+     * kind 2: Dial/Wheel/Pad select; the first tap in NOW only unlocks seek/skip/play.
+     * kind 5: META select, acting immediately in NOW.
+     * In NOW, Dial/Wheel/Pad seek and skip only after that unlocking tap.
      */
     void navigate(int kind, int dx, int dy) {
         if (kind == 0) { dial(dx); return; }
         if (kind == 3) { swipe(dx, dy); return; }
         if (kind == 1 || kind == 4) { dpad(dx, dy, kind == 4 ? META : CONTINUOUS); return; }
-        if (kind != 2) return;
+        if (kind != 2 && kind != 5) return;
         if (!connected()) { login(); return; }
         switch (region) {
             case TABS:
@@ -212,6 +217,8 @@ final class AppleMusicSdk {
                 ++version; return;
             case SIDEBAR: openSection(sidebarFocus); return;
             case NOW:
+                if (kind == 2 && !nowEngaged) { nowEngaged = true; ++version; return; }
+                nowEngaged = true;
                 if (buttonFocus && nowButton != 1) skip(nowButton == 0 ? -1 : 1);
                 else togglePlayback();
                 return;
@@ -236,6 +243,7 @@ final class AppleMusicSdk {
         if (target == TABS) tabFocus = 0;
         if (target == SIDEBAR) sidebarFocus = section;
         if (target != NOW) { buttonFocus = false; nowButton = 1; }
+        nowEngaged = false;
     }
 
     // Up from the cover flow selects Back when there is one, otherwise the tab bar.
@@ -260,7 +268,7 @@ final class AppleMusicSdk {
                 else return;
                 break;
             case NOW:
-                if (dx != 0) { skip(dx); return; }
+                if (dx != 0) { if (nowEngaged) skip(dx); return; }
                 if (dy < 0) focusRegion(CENTER); else return;
                 break;
             default:
@@ -293,7 +301,7 @@ final class AppleMusicSdk {
                 else if (dx == 0) return;
                 else if (mode == META) {
                     buttonFocus = true; nowButton = Math.max(0, Math.min(2, nowButton + dx));
-                } else { seek(dx * 4000L); return; }
+                } else { if (nowEngaged) seek(dx * 4000L); return; }
                 break;
             default:
                 if (backFocus) {
@@ -307,14 +315,15 @@ final class AppleMusicSdk {
                 else if (dy > 0) focusRegion(NOW);
                 else return;
         }
+        if (mode == META && region == NOW) nowEngaged = true;
         ++version;
     }
 
     private void dial(int steps) {
         buttonFocus = false; nowButton = 1;
         if (region == NOW) {
-            if (steps < 0 && player == null) { focusRegion(CENTER); ++version; }
-            else seek(steps * 4000L);
+            if (nowEngaged && player != null) seek(steps * 4000L);
+            else if (steps < 0) { focusRegion(CENTER); ++version; }
             return;
         }
         int direction = steps > 0 ? 1 : -1;

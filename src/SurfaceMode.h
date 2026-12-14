@@ -9,25 +9,11 @@
 
 enum class SurfaceMode : int {
     OriginalDial = 0,
-    DialHandle = 1, DialPalm = 2,
-    WheelHandle = 3, WheelPalm = 4,
-    PadHandle = 5, PadPalm = 6,
-    MetaDpad = 7,
+    Wheel = 1,
+    Pad = 2,
+    MetaDpad = 3,
 };
-
-inline bool IsPalmMode(SurfaceMode mode) {
-    return mode == SurfaceMode::DialPalm || mode == SurfaceMode::WheelPalm ||
-           mode == SurfaceMode::PadPalm;
-}
-inline bool IsDialMode(SurfaceMode mode) {
-    return mode == SurfaceMode::DialHandle || mode == SurfaceMode::DialPalm;
-}
-inline bool IsWheelMode(SurfaceMode mode) {
-    return mode == SurfaceMode::WheelHandle || mode == SurfaceMode::WheelPalm;
-}
-inline bool IsPadMode(SurfaceMode mode) {
-    return mode == SurfaceMode::PadHandle || mode == SurfaceMode::PadPalm;
-}
+constexpr int kSurfaceModeCount = 4;
 
 // Keep the surface normal while making its upper edge horizontal whenever
 // the plane is steep enough to have a meaningful "up" direction.

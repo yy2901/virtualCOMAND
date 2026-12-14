@@ -134,7 +134,7 @@ bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
     for (int i = 0; i < 5; ++i)
         for (int j = i + 1; j < 5; ++j)
             span = std::max(span, (tips[i] - tips[j]).Length());
-    radius = std::clamp(span / 3.0f, 0.035f, 0.075f);
+    radius = std::clamp(span / 2.6f, 0.040f, 0.085f);
     return maxError < 0.015f &&
         (tips[0] - tips[4]).Length() > 0.10f &&
         (tips[1] - tips[4]).Length() > 0.055f;
@@ -142,54 +142,119 @@ bool FitTipPlane(const XrHandJointLocationsEXT& hand, Vector3f& center,
 
 }
 
-void NativeDialInput::Release() {
-    touching = false;
-    pressing = false;
-    tilt = 0;
-    displacementX = displacementForward = 0;
-    lastPalmTime = 0;
-    filteredDownSpeed = downTravel = 0;
+void NativeDialInput::ResetContact() {
+    gesture.Reset();
+    fingersInDial = 0;
+    fingersInDialMask = 0;
+    rotating = false;
+    tapContact = false;
+    tapEligible = false;
+    multiGesture = false;
 }
 
-void NativeDialInput::UpdateFingerRotation(const XrHandJointLocationsEXT& hand) {
+void NativeDialInput::UpdateContact(const XrHandJointLocationsEXT& hand, XrTime time) {
     constexpr XrHandJointEXT tips[5] = {
         XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT,
         XR_HAND_JOINT_MIDDLE_TIP_EXT, XR_HAND_JOINT_RING_TIP_EXT,
         XR_HAND_JOINT_LITTLE_TIP_EXT};
+    constexpr int kIndex = 1;
+    constexpr float kHalfHeight = 0.008f;
     FingerRotation::Point points[5]{};
+    Vector3f locals[5];
+    float tipRadii[5]{};
     uint32_t mask = 0;
+    uint32_t validMask = 0;
     if (placed && hand.isActive) {
-        OVR::Posef interactionPose = pose;
-        if (touching) {
-            interactionPose.Translation += pose.Rotation.Rotate(
-                Vector3f(displacementX, 0, displacementForward));
-            if (pressing) interactionPose.Translation -= pose.Rotation.Rotate(
-                Vector3f(0, 0.01f, 0));
-        }
-        const OVR::Matrix4f inverse = OVR::Matrix4f(interactionPose).Inverted();
+        const OVR::Matrix4f inverse = OVR::Matrix4f(pose).Inverted();
         for (int i = 0; i < 5; ++i) {
             if (!Valid(hand, tips[i])) continue;
-            const Vector3f local = inverse.Transform(Point(hand, tips[i]));
-            const float tipRadius = std::clamp(
-                hand.jointLocations[tips[i]].radius, 0.003f, 0.015f);
+            validMask |= 1u << i;
+            locals[i] = inverse.Transform(Point(hand, tips[i]));
+            tipRadii[i] = std::clamp(hand.jointLocations[tips[i]].radius, 0.003f, 0.015f);
             const float contactMargin =
                 (fingersInDialMask & (1u << i)) ? 0.004f : 0.0015f;
-            if (!FingertipTouchesDial(local.x, local.y, local.z,
-                                      radius, tipRadius, contactMargin)) continue;
-            points[i] = {local.x, local.z};
+            if (!FingertipTouchesDial(locals[i].x, locals[i].y, locals[i].z,
+                                      radius, tipRadii[i], contactMargin)) continue;
+            points[i] = {locals[i].x, locals[i].z};
             mask |= 1u << i;
         }
     }
     fingersInDial = 0;
     for (int i = 0; i < 5; ++i) fingersInDial += (mask >> i) & 1u;
     fingersInDialMask = mask;
-    rotating = fingersInDial >= 2;
-    const FingerRotation::Result result = fingerRotation.Update(mask, points);
+
+    const DialGesture::Result result = gesture.Update(mask, points);
     rotationDegrees += result.degrees;
     rotationSteps += result.steps;
+    scrollSteps = result.steps;
+    swipeHorizontalSteps = result.horizontal;
+    swipeVerticalSteps = result.vertical;
+    if (result.horizontal || result.vertical) ++swipes;
+    rotating = gesture.state == DialGesture::State::Rotate && fingersInDial >= 2;
+
+    // Index-finger tap. Other fingertips grazing the dial are tolerated; any
+    // contact that became a turn or swipe never taps.
+    const bool indexValid = (validMask >> kIndex) & 1u;
+    const bool indexTouch = (mask >> kIndex) & 1u;
+    const Vector3f& index = locals[kIndex];
+    if (indexValid && index.y > kHalfHeight + tipRadii[kIndex] + 0.006f) tapArmed = true;
+    if (gesture.state == DialGesture::State::Rotate ||
+        gesture.state == DialGesture::State::Swipe) {
+        multiGesture = true;
+        tapEligible = false;
+    } else if (fingersInDial == 0) {
+        multiGesture = false;
+    }
+    const auto tapAllowed = [&]() {
+        const XrTime duration = time - tapStart;
+        return tapEligible && !multiGesture && tapMaxTravel < 0.015f &&
+            duration >= 20000000LL && duration <= 900000000LL &&
+            (!lastTapTime || time - lastTapTime > 200000000LL);
+    };
+    if (indexTouch && !tapContact) {
+        tapStartX = index.x;
+        tapStartZ = index.z;
+        tapStartY = tapLowestY = index.y;
+        tapMaxTravel = 0.0f;
+        tapPressed = false;
+        tapEligible = tapArmed && !multiGesture;
+        tapArmed = false;
+        tapStart = time;
+    } else if (indexTouch) {
+        tapMaxTravel = std::max(tapMaxTravel,
+            std::hypot(index.x - tapStartX, index.z - tapStartZ));
+        tapLowestY = std::min(tapLowestY, index.y);
+        tapPressed |= tapStartY - tapLowestY >= 0.003f;
+        if (tapPressed && index.y - tapLowestY >= 0.004f && tapAllowed()) {
+            tapped = true;
+            ++taps;
+            lastTapTime = time;
+            tapEligible = false;
+        }
+    } else if (tapContact) {
+        // Lifting off the dial completes a tap; sliding off its side cancels it.
+        const bool lifted = indexValid &&
+            std::hypot(index.x, index.z) <= radius + 0.010f;
+        if (lifted) {
+            tapMaxTravel = std::max(tapMaxTravel,
+                std::hypot(index.x - tapStartX, index.z - tapStartZ));
+            if (tapAllowed()) {
+                tapped = true;
+                ++taps;
+                lastTapTime = time;
+            }
+        }
+        tapEligible = false;
+        tapArmed = true;
+    }
+    tapContact = indexTouch;
 }
 
 void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
+    scrollSteps = 0;
+    swipeHorizontalSteps = 0;
+    swipeVerticalSteps = 0;
+    tapped = false;
     tracked = hand.isActive;
     tipCount = 0;
     constexpr XrHandJointEXT tips[5] = {XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT,
@@ -203,11 +268,7 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
         FitTipPlane(hand, center, normal, forward, planeErrorMm, candidateRadius);
 
     if (flatHand) {
-        Release();
-        fingerRotation.Reset();
-        rotating = false;
-        fingersInDial = 0;
-        fingersInDialMask = 0;
+        ResetContact();
         const bool moved = stableSince == 0 || (center - stableCenter).Length() > 0.025f ||
             normal.Dot(stableNormal) < std::cos(12.0f * kPi / 180.0f) ||
             forward.Dot(stableForward) < std::cos(12.0f * kPi / 180.0f);
@@ -241,66 +302,5 @@ void NativeDialInput::Update(const XrHandJointLocationsEXT& hand, XrTime time) {
     armed = true;
     stableSince = 0;
     holdProgress = 0;
-    if (!placed || !Valid(hand, XR_HAND_JOINT_PALM_EXT) ||
-        !Valid(hand, XR_HAND_JOINT_INDEX_METACARPAL_EXT) ||
-        !Valid(hand, XR_HAND_JOINT_LITTLE_METACARPAL_EXT) ||
-        !Valid(hand, XR_HAND_JOINT_INDEX_TIP_EXT) || !Valid(hand, XR_HAND_JOINT_MIDDLE_TIP_EXT)) {
-        Release(); UpdateFingerRotation(hand); return;
-    }
-    const Vector3f palm = Point(hand, XR_HAND_JOINT_PALM_EXT);
-    const Vector3f indexBase = Point(hand, XR_HAND_JOINT_INDEX_METACARPAL_EXT);
-    const Vector3f littleBase = Point(hand, XR_HAND_JOINT_LITTLE_METACARPAL_EXT);
-    const bool gripping = straightFingers <= 3 &&
-        (Point(hand, XR_HAND_JOINT_INDEX_TIP_EXT) - palm).Length() < 0.13f &&
-        (Point(hand, XR_HAND_JOINT_MIDDLE_TIP_EXT) - palm).Length() < 0.14f;
-    const Vector3f up = pose.Rotation.Rotate(Vector3f(0, 1, 0));
-    const Vector3f right = pose.Rotation.Rotate(Vector3f(1, 0, 0));
-    const Vector3f front = pose.Rotation.Rotate(Vector3f(0, 0, 1));
-    const Vector3f offset = palm - pose.Translation;
-    const Vector3f rawHeading = ProjectOnPlane(indexBase - littleBase, up);
-    if (!gripping || ProjectOnPlane(offset, up).Length() > 0.16f ||
-        std::fabs(offset.Dot(up)) > 0.12f || rawHeading.LengthSq() < 1e-8f) {
-        Release(); UpdateFingerRotation(hand); return;
-    }
-    if (!touching) {
-        touching = true;
-        contactPalm = palm;
-        lastPalm = palm;
-        lastPalmTime = time;
-        filteredDownSpeed = downTravel = 0;
-    }
-    const Vector3f move = palm - contactPalm;
-    if (lastPalmTime != 0 && time > lastPalmTime) {
-        const float dt = float(time - lastPalmTime) * 1e-9f;
-        if (dt >= 0.005f && dt <= 0.08f) {
-            const float drop = lastPalm.y - palm.y;
-            const float speed = std::clamp(drop / dt, -2.0f, 2.0f);
-            filteredDownSpeed = 0.65f * filteredDownSpeed + 0.35f * speed;
-            downTravel = speed > 0.15f
-                ? std::min(0.06f, downTravel + std::max(0.0f, drop)) : 0.0f;
-            if (filteredDownSpeed > 0.45f && downTravel > 0.012f &&
-                (lastPressTime == 0 || time - lastPressTime > 300000000)) {
-                lastPressTime = time;
-                ++pressCount;
-                downTravel = 0;
-            }
-        } else {
-            filteredDownSpeed = downTravel = 0;
-        }
-    }
-    lastPalm = palm;
-    lastPalmTime = time;
-    pressing = lastPressTime != 0 && time - lastPressTime < 180000000;
-    const float x = move.Dot(right), y = move.Dot(front);
-    const float planar = std::hypot(x, y);
-    if (planar >= 0.025f) tilt = std::fabs(x) > std::fabs(y)
-        ? (x > 0 ? 1 : -1) : (y > 0 ? 2 : -2);
-    else if (planar < 0.015f) tilt = 0;
-    // Quantize movement to the dominant axis: no diagonal dial positions.
-    displacementX = displacementForward = 0.0f;
-    if (tilt == 1) displacementX = std::clamp(x, 0.0f, 0.06f);
-    else if (tilt == -1) displacementX = std::clamp(x, -0.06f, 0.0f);
-    else if (tilt == 2) displacementForward = std::clamp(y, 0.0f, 0.06f);
-    else if (tilt == -2) displacementForward = std::clamp(y, -0.06f, 0.0f);
-    UpdateFingerRotation(hand);
+    UpdateContact(hand, time);
 }

@@ -835,7 +835,7 @@ static const char HAND_OUTLINE_FRAGMENT_SHADER[] =
     "  outColor = vec4(1.0, 1.0, 1.0, alpha);\n"
     "}\n";
 
-static const char DIAL_VERTEX_SHADER[] =
+static const char HANDLE_VERTEX_SHADER[] =
     "#define NUM_VIEWS 2\n"
     "#define VIEW_ID gl_ViewID_OVR\n"
     "#extension GL_OVR_multiview2 : require\n"
@@ -854,7 +854,7 @@ static const char DIAL_VERTEX_SHADER[] =
     "  gl_Position = sm.ProjectionMatrix[VIEW_ID] * eye;\n"
     "}\n";
 
-static const char DIAL_FRAGMENT_SHADER[] =
+static const char HANDLE_FRAGMENT_SHADER[] =
     "precision highp float;\n"
     "in vec3 eyePosition;\n"
     "in vec3 eyeNormal;\n"
@@ -870,6 +870,58 @@ static const char DIAL_FRAGMENT_SHADER[] =
     "  float key = pow(max(dot(reflect(-L, N), V), 0.0), 18.0) * 0.22;\n"
     "  vec3 metal = env * fresnel * 0.88 + vec3(0.08, 0.09, 0.10) + key;\n"
     "  outColor = vec4(metal, 0.96);\n"
+    "}\n";
+
+static const char DIAL_VERTEX_SHADER[] =
+    "#define NUM_VIEWS 2\n"
+    "#define VIEW_ID gl_ViewID_OVR\n"
+    "#extension GL_OVR_multiview2 : require\n"
+    "layout(num_views=NUM_VIEWS) in;\n"
+    "in vec3 vertexPosition;\n"
+    "in vec3 vertexNormal;\n"
+    "uniform mat4 ModelMatrix;\n"
+    "uniform SceneMatrices { mat4 ViewMatrix[NUM_VIEWS]; mat4 ProjectionMatrix[NUM_VIEWS]; } sm;\n"
+    "out vec3 eyePosition;\n"
+    "out vec3 eyeNormal;\n"
+    "out vec3 localPosition;\n"
+    "out vec3 localNormal;\n"
+    "void main() {\n"
+    "  mat4 viewModel = sm.ViewMatrix[VIEW_ID] * ModelMatrix;\n"
+    "  vec4 eye = viewModel * vec4(vertexPosition, 1.0);\n"
+    "  eyePosition = eye.xyz;\n"
+    "  eyeNormal = transpose(inverse(mat3(viewModel))) * vertexNormal;\n"
+    "  localPosition = vertexPosition;\n"
+    "  localNormal = vertexNormal;\n"
+    "  gl_Position = sm.ProjectionMatrix[VIEW_ID] * eye;\n"
+    "}\n";
+
+// White satin dial: fine concentric brushing on the cap, knurled grip on the edge.
+static const char DIAL_FRAGMENT_SHADER[] =
+    "precision highp float;\n"
+    "in vec3 eyePosition;\n"
+    "in vec3 eyeNormal;\n"
+    "in vec3 localPosition;\n"
+    "in vec3 localNormal;\n"
+    "out vec4 outColor;\n"
+    "float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }\n"
+    "void main() {\n"
+    "  vec3 N = normalize(eyeNormal);\n"
+    "  vec3 V = normalize(-eyePosition);\n"
+    "  vec3 L = normalize(vec3(0.35, 0.85, 0.40));\n"
+    "  float r = length(localPosition.xz);\n"
+    "  float angle = atan(localPosition.z, localPosition.x);\n"
+    "  float cap = smoothstep(0.55, 0.9, abs(normalize(localNormal).y));\n"
+    "  float rings = 0.955 + 0.045 * hash(floor(r * 260.0));\n"
+    "  float groove = smoothstep(0.012, 0.0, abs(r - 0.62)) * 0.10;\n"
+    "  float ridge = abs(fract(angle * 9.5493) - 0.5) * 2.0;\n"
+    "  float knurl = 0.86 + 0.14 * smoothstep(0.25, 0.75, ridge);\n"
+    "  float pattern = mix(knurl, rings - groove, cap);\n"
+    "  vec3 base = vec3(0.95, 0.955, 0.96) * pattern;\n"
+    "  float diffuse = 0.58 + 0.42 * max(dot(N, L), 0.0);\n"
+    "  vec3 H = normalize(L + V);\n"
+    "  float sheen = pow(max(dot(N, H), 0.0), mix(18.0, 60.0, cap)) * mix(0.18, 0.32, cap);\n"
+    "  float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0) * 0.10;\n"
+    "  outColor = vec4(base * diffuse + vec3(sheen + rim), 0.98);\n"
     "}\n";
 
 static const char DEBUG_VERTEX_SHADER[] =
@@ -1151,6 +1203,7 @@ void Scene::Clear() {
     Axes.Clear();
     BoxProgram.Clear();
     DialProgram.Clear();
+    HandleProgram.Clear();
     HandOutlineProgram.Clear();
     Box.Clear();
     Cylinder.Clear();
@@ -1177,6 +1230,7 @@ void Scene::Clear() {
     MenuTexture = 0;
     WheelTexture = 0;
     TouchpadTexture = 0;
+    ResetTexture = 0;
     MusicPixels.clear();
     DebugText[0] = 0;
     DebugDirty = true;
@@ -1204,6 +1258,10 @@ void Scene::Clear() {
     ThirdHandleOffset = OVR::Vector3f(0);
     ResizeHandleOffset = OVR::Vector3f(0);
     HandlePose = OVR::Posef::Identity();
+    ResetVisible = false;
+    ResetPose = OVR::Posef::Identity();
+    ResetHalfWidth = 0.022f;
+    ResetHalfLength = 0.011f;
 }
 
 void Scene::SetDebugText(const char* text) {
@@ -1320,6 +1378,9 @@ void Scene::Create() {
     }
     if (!DialProgram.Create(DIAL_VERTEX_SHADER, DIAL_FRAGMENT_SHADER)) {
         ALOGE("Failed to compile dial material program");
+    }
+    if (!HandleProgram.Create(HANDLE_VERTEX_SHADER, HANDLE_FRAGMENT_SHADER)) {
+        ALOGE("Failed to compile handle material program");
     }
     if (!HandOutlineProgram.Create(HAND_OUTLINE_VERTEX_SHADER, HAND_OUTLINE_FRAGMENT_SHADER)) {
         ALOGE("Failed to compile hand outline program");
@@ -1446,6 +1507,44 @@ void Scene::Create() {
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
     GL(glBindTexture(GL_TEXTURE_2D, 0));
+    {
+        // 2:1 "RESET" button. Rows are flipped because quad v=0 lies at local +z,
+        // the near (bottom) edge of the palm surface.
+        constexpr int w = 128, h = 64;
+        std::vector<uint8_t> resetPixels(w * h * 4, 0);
+        auto put = [&](int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+            if (x < 0 || x >= w || y < 0 || y >= h) return;
+            const int i = ((h - 1 - y) * w + x) * 4;
+            resetPixels[i] = r; resetPixels[i + 1] = g;
+            resetPixels[i + 2] = b; resetPixels[i + 3] = a;
+        };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int edge = std::min({x, y, w - 1 - x, h - 1 - y});
+                if (edge < 4) put(x, y, 246, 160, 92, 250);
+                else put(x, y, 58, 28, 18, 235);
+            }
+        const char* text = "RESET";
+        constexpr int scale = 3, textWidth = 5 * 8 * scale;
+        const int left = (w - textWidth) / 2, top = (h - 8 * scale) / 2;
+        for (int c = 0; text[c]; ++c)
+            for (int gy = 0; gy < 8; ++gy)
+                for (int gx = 0; gx < 8; ++gx)
+                    if (font8x8_basic[int(text[c])][gy] & (1 << gx))
+                        for (int sy = 0; sy < scale; ++sy)
+                            for (int sx = 0; sx < scale; ++sx)
+                                put(left + (c * 8 + gx) * scale + sx,
+                                    top + gy * scale + sy, 255, 236, 214, 255);
+        GL(glGenTextures(1, &ResetTexture));
+        GL(glBindTexture(GL_TEXTURE_2D, ResetTexture));
+        GL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
+                        GL_RGBA, GL_UNSIGNED_BYTE, resetPixels.data()));
+        GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+        GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+        GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+        GL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+        GL(glBindTexture(GL_TEXTURE_2D, 0));
+    }
     DebugDirty = true;
     UiDirty = true;
 
@@ -1466,6 +1565,7 @@ void Scene::Destroy() {
     Axes.Destroy();
     BoxProgram.Destroy();
     DialProgram.Destroy();
+    HandleProgram.Destroy();
     HandOutlineProgram.Destroy();
     Box.Destroy();
     Cylinder.Destroy();
@@ -1483,6 +1583,7 @@ void Scene::Destroy() {
     GL(glDeleteTextures(1, &MenuTexture));
     GL(glDeleteTextures(1, &WheelTexture));
     GL(glDeleteTextures(1, &TouchpadTexture));
+    GL(glDeleteTextures(1, &ResetTexture));
     CreatedScene = false;
 }
 
@@ -1604,22 +1705,22 @@ static void UploadUiTexture(Scene& scene, bool menu) {
         label(34, 17, "VIRTUAL COMAND", 2, 224, 245, 246);
     }
     static const char* modes[] = {
-        "ORIGINAL DIAL", "DIAL HANDLE", "DIAL LEFT PALM", "WHEEL HANDLE",
-        "WHEEL LEFT PALM", "PAD HANDLE", "PAD LEFT PALM", "META DPAD"};
+        "DIAL 5", "WHEEL", "PAD", "META DPAD"};
+    constexpr int modeCount = sizeof(modes) / sizeof(modes[0]);
     if (menu) {
         static const char* menuLabels[] = {
-            "DIAL 5", "DIAL H", "DIAL P", "WHEEL H",
-            "WHEEL P", "PAD H", "PAD P", "META"};
-        for (int mode = 0; mode < 8; ++mode) {
+            "DIAL 5", "WHEEL", "PAD", "META"};
+        static_assert(sizeof(menuLabels) / sizeof(menuLabels[0]) == modeCount);
+        for (int mode = 0; mode < modeCount; ++mode) {
             const int col = mode % 2, row = mode / 2;
-            const int x = col ? 330 : 30, y = 12 + row * 96;
+            const int x = col ? 330 : 30, y = 12 + row * 192;
             const bool selected = scene.UiMode == mode;
-            rect(x, y, x + 280, y + 78,
+            rect(x, y, x + 280, y + 176,
                  selected ? 57 : 22,
                  selected ? 168 : 51,
                  selected ? 167 : 68, 255);
-            rect(x + 4, y + 4, x + 276, y + 74, 13, 35, 48, 255);
-            label(x + 20, y + 31, menuLabels[mode], 2,
+            rect(x + 4, y + 4, x + 276, y + 172, 13, 35, 48, 255);
+            label(x + 20, y + 80, menuLabels[mode], 2,
                   selected ? 255 : 196, selected ? 255 : 220, 233);
         }
         GL(glBindTexture(GL_TEXTURE_2D, scene.MenuTexture));
@@ -1629,7 +1730,7 @@ static void UploadUiTexture(Scene& scene, bool menu) {
         scene.MenuDirty = false;
         return;
     }
-    label(332, 20, modes[std::clamp(scene.UiMode, 0, 7)], 1, 94, 228, 210);
+    label(332, 20, modes[std::clamp(scene.UiMode, 0, modeCount - 1)], 1, 94, 228, 210);
     char focusText[32];
     std::snprintf(focusText, sizeof(focusText), "FOCUS %02d / 15", scene.UiFocus + 1);
     label(34, 51, focusText, 2, 94, 228, 210);
@@ -1660,9 +1761,8 @@ static void UploadUiTexture(Scene& scene, bool menu) {
         }
     }
     label(34, 379, scene.UiMode == 0
-          ? "ORIGINAL DIAL / LEFT PALM: MODES"
-          : scene.UiMode <= 2 ? "THUMB+INDEX TURN / LEFT PALM: MODES"
-          : scene.UiMode <= 6 ? "INDEX INPUT / LEFT PALM: MODES"
+          ? "DIAL 5 / LEFT PALM: MODES"
+          : scene.UiMode <= 2 ? "INDEX INPUT / LEFT PALM: MODES"
                               : "META THUMB SWIPE / LEFT PALM: MODES",
           1, 155, 183, 195);
     GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
@@ -1758,23 +1858,25 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glDisable(GL_CULL_FACE));
         GL(glEnable(GL_BLEND));
         GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-        if (scene.dial.Active && scene.UiMode <= 2) {
+        if (scene.dial.Active && scene.UiMode == 0) {
             Matrix4f model = Matrix4f(scene.dial.Pose) *
-                Matrix4f::Scaling(scene.DialRadius,
-                                  scene.UiMode == 0 ? 0.008f : 0.0025f,
-                                  scene.DialRadius);
+                Matrix4f::Scaling(scene.DialRadius, 0.008f, scene.DialRadius);
             glUniformMatrix4fv(
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
         auto& handleGeo = scene.HandleBox;
+        auto& handlePrg = scene.HandleProgram;
+        GL(glUseProgram(handlePrg.Program));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            handlePrg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
         GL(glBindVertexArray(handleGeo.VertexArrayObject));
         if (scene.dial.Active && scene.HandleVisible) {
             const Matrix4f handleModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.HandleOffset) *
                 Matrix4f::Scaling(0.0035f, 0.030f, 0.0035f);
             GL(glUniformMatrix4fv(
-                prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                handlePrg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &handleModel.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
@@ -1782,7 +1884,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             const Matrix4f thirdModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.ThirdHandleOffset) *
                 Matrix4f::Scaling(0.0030f, 0.028f, 0.0030f);
-            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            GL(glUniformMatrix4fv(handlePrg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &thirdModel.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
@@ -1790,7 +1892,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             const Matrix4f resizeModel = Matrix4f(scene.HandlePose) *
                 Matrix4f::Translation(scene.ResizeHandleOffset) *
                 Matrix4f::Scaling(0.0025f, 0.025f, 0.0025f);
-            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            GL(glUniformMatrix4fv(handlePrg.UniformLocation[Uniform::Index::MODEL_MATRIX],
                 1, GL_TRUE, &resizeModel.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
@@ -1798,7 +1900,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glUseProgram(0));
     }
     {
-        if (scene.UiMode >= 3 && scene.UiMode <= 6 && scene.dial.Active) {
+        if (scene.UiMode >= 1 && scene.UiMode <= 2 && scene.dial.Active) {
             auto& prg = scene.DebugProgram;
             GL(glUseProgram(prg.Program));
             GL(glBindVertexArray(scene.WheelQuad.VertexArrayObject));
@@ -1811,7 +1913,29 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
                 1, GL_TRUE, &model.M[0][0]));
             GL(glActiveTexture(GL_TEXTURE0));
             GL(glBindTexture(GL_TEXTURE_2D,
-                scene.UiMode <= 4 ? scene.WheelTexture : scene.TouchpadTexture));
+                scene.UiMode == 1 ? scene.WheelTexture : scene.TouchpadTexture));
+            GL(glDepthMask(GL_FALSE));
+            GL(glEnable(GL_DEPTH_TEST));
+            GL(glEnable(GL_BLEND));
+            GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+            GL(glDrawElements(GL_TRIANGLES, scene.WheelQuad.IndexCount,
+                              GL_UNSIGNED_SHORT, nullptr));
+            GL(glDepthMask(GL_TRUE));
+            GL(glBindTexture(GL_TEXTURE_2D, 0));
+            GL(glBindVertexArray(0));
+            GL(glUseProgram(0));
+        }        if (scene.ResetVisible) {
+            auto& prg = scene.DebugProgram;
+            GL(glUseProgram(prg.Program));
+            GL(glBindVertexArray(scene.WheelQuad.VertexArrayObject));
+            GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+                prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+            const Matrix4f model = Matrix4f(scene.ResetPose) *
+                Matrix4f::Scaling(scene.ResetHalfWidth, 1.0f, scene.ResetHalfLength);
+            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+                1, GL_TRUE, &model.M[0][0]));
+            GL(glActiveTexture(GL_TEXTURE0));
+            GL(glBindTexture(GL_TEXTURE_2D, scene.ResetTexture));
             GL(glDepthMask(GL_FALSE));
             GL(glEnable(GL_DEPTH_TEST));
             GL(glEnable(GL_BLEND));
