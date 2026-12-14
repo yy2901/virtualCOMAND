@@ -2,3 +2,6 @@
 [Bb]uilds/
 .idea/
 /.sdk/
+*.p8
+music.local.env
+android/assets/music_config.json

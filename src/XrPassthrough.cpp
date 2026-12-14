@@ -640,6 +640,8 @@ int main() {
         Env->GetMethodID(activityClass, "playClickSound", "()V");
     const jmethodID playSwipeSound =
         Env->GetMethodID(activityClass, "playSwipeSound", "()V");
+    const jmethodID renderMusicPanel =
+        Env->GetMethodID(activityClass, "renderMusicPanel", "(III)[I");
     Env->DeleteLocalRef(activityClass);
 
     // Note that AttachCurrentThread will reset the thread name.
@@ -1605,6 +1607,31 @@ int main() {
         app.appRenderer.scene.SetUiFocus(uiFocus);
         app.appRenderer.scene.SetUiMode(static_cast<int>(mode));
         app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
+#if defined(XR_USE_PLATFORM_ANDROID)
+        if (app.appRenderer.scene.UiDirty && renderMusicPanel) {
+            auto pixels = static_cast<jintArray>(Env->CallObjectMethod(
+                androidApp->activity->clazz, renderMusicPanel,
+                uiFocus, uiSelected, static_cast<int>(mode)));
+            constexpr int panelPixels = 640 * 400;
+            if (pixels && Env->GetArrayLength(pixels) == panelPixels) {
+                std::vector<jint> argb(panelPixels);
+                Env->GetIntArrayRegion(pixels, 0, panelPixels, argb.data());
+                auto& rgba = app.appRenderer.scene.MusicPixels;
+                rgba.resize(panelPixels * 4);
+                for (int i = 0; i < panelPixels; ++i) {
+                    rgba[i * 4 + 0] = static_cast<uint8_t>((argb[i] >> 16) & 0xff);
+                    rgba[i * 4 + 1] = static_cast<uint8_t>((argb[i] >> 8) & 0xff);
+                    rgba[i * 4 + 2] = static_cast<uint8_t>(argb[i] & 0xff);
+                    rgba[i * 4 + 3] = static_cast<uint8_t>((argb[i] >> 24) & 0xff);
+                }
+            }
+            if (pixels) Env->DeleteLocalRef(pixels);
+            if (Env->ExceptionCheck()) {
+                Env->ExceptionDescribe();
+                Env->ExceptionClear();
+            }
+        }
+#endif
         app.appRenderer.scene.SetMenuState(menuOpen);
         app.appRenderer.scene.dial.Active = mode == SurfaceMode::OriginalDial ?
             dialInput.placed : controlAvailable;

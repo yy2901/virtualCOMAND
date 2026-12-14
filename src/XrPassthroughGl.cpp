@@ -1153,6 +1153,7 @@ void Scene::Clear() {
     MenuTexture = 0;
     WheelTexture = 0;
     TouchpadTexture = 0;
+    MusicPixels.clear();
     DebugText[0] = 0;
     DebugDirty = true;
     UiDirty = true;
@@ -1520,6 +1521,14 @@ static void UploadDebugTexture(Scene& scene) {
 static void UploadUiTexture(Scene& scene, bool menu) {
     if (menu ? !scene.MenuDirty : !scene.UiDirty) return;
     constexpr int width = 640, height = 400;
+    if (!menu && scene.MusicPixels.size() == width * height * 4) {
+        GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
+        GL(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
+                           GL_RGBA, GL_UNSIGNED_BYTE, scene.MusicPixels.data()));
+        GL(glBindTexture(GL_TEXTURE_2D, 0));
+        scene.UiDirty = false;
+        return;
+    }
     std::vector<uint8_t> pixels(width * height * 4, 0);
     auto rect = [&](int left, int top, int right, int bottom,
                     uint8_t r, uint8_t g, uint8_t b, uint8_t a) {

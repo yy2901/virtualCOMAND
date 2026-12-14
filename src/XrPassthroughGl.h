@@ -150,6 +150,7 @@ struct Scene {
     GLuint MenuTexture;
     GLuint WheelTexture;
     GLuint TouchpadTexture;
+    std::vector<uint8_t> MusicPixels;
     char DebugText[256];
     bool DebugDirty;
     bool UiDirty;

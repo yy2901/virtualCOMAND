@@ -30,6 +30,13 @@ cp "$repo_dir/android/AndroidManifest.xml" "$repo_dir/android/build.gradle" \
   "$sample_dir/Projects/Android/"
 cp "$repo_dir/android/java/com/oculus/NativeActivity.java" \
   "$sample_dir/java/com/oculus/NativeActivity.java"
+cp "$repo_dir/android/java/com/oculus/MusicPanelRenderer.java" \
+  "$sample_dir/java/com/oculus/MusicPanelRenderer.java"
+mkdir -p "$sample_dir/assets/fonts"
+cp "$repo_dir/android/assets/fonts/WorkSans-Regular.ttf" \
+  "$sample_dir/assets/fonts/WorkSans-Regular.ttf"
+cp "$repo_dir/android/assets/fonts/OFL.txt" \
+  "$sample_dir/assets/fonts/OFL.txt"
 mkdir -p "$sample_dir/res/raw"
 cp "$repo_dir/android/res/raw/focus_shift.mp3" "$sample_dir/res/raw/focus_shift.mp3"
 cp "$repo_dir/android/res/raw/click.mp3" "$sample_dir/res/raw/click.mp3"

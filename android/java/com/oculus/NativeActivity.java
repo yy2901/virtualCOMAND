@@ -27,10 +27,12 @@ public class NativeActivity extends android.app.NativeActivity {
     private volatile boolean clickSoundReady;
     private int swipeSoundId;
     private volatile boolean swipeSoundReady;
+    private MusicPanelRenderer musicPanelRenderer;
 
     @Override
     protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
+        musicPanelRenderer = new MusicPanelRenderer(this);
         android.media.AudioAttributes attributes = new android.media.AudioAttributes.Builder()
             .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -63,6 +65,10 @@ public class NativeActivity extends android.app.NativeActivity {
     public void playSwipeSound() {
         if (swipeSoundReady && focusSoundPool != null)
             focusSoundPool.play(swipeSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
+    }
+
+    public int[] renderMusicPanel(int focus, int selected, int mode) {
+        return musicPanelRenderer.render(focus, selected, mode);
     }
 
     @Override
