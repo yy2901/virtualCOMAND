@@ -32,6 +32,8 @@ cp "$repo_dir/android/java/com/oculus/NativeActivity.java" \
   "$sample_dir/java/com/oculus/NativeActivity.java"
 cp "$repo_dir/android/java/com/oculus/MusicPanelRenderer.java" \
   "$sample_dir/java/com/oculus/MusicPanelRenderer.java"
+cp "$repo_dir/android/java/com/oculus/MusicLibrary.java" \
+  "$sample_dir/java/com/oculus/MusicLibrary.java"
 mkdir -p "$sample_dir/assets/fonts"
 cp "$repo_dir/android/assets/fonts/WorkSans-Regular.ttf" \
   "$sample_dir/assets/fonts/WorkSans-Regular.ttf"

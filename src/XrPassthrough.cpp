@@ -57,6 +57,7 @@ Authors   :
 #include "ClickwheelInput.h"
 #include "TouchpadInput.h"
 #include "SurfaceMode.h"
+#include "MusicNavigation.h"
 
 using namespace OVR;
 
@@ -641,7 +642,9 @@ int main() {
     const jmethodID playSwipeSound =
         Env->GetMethodID(activityClass, "playSwipeSound", "()V");
     const jmethodID renderMusicPanel =
-        Env->GetMethodID(activityClass, "renderMusicPanel", "(III)[I");
+        Env->GetMethodID(activityClass, "renderMusicPanel", "(IIIIIII)[I");
+    const jmethodID isMusicPanelAnimating =
+        Env->GetMethodID(activityClass, "isMusicPanelAnimating", "()Z");
     Env->DeleteLocalRef(activityClass);
 
     // Note that AttachCurrentThread will reset the thread name.
@@ -950,6 +953,7 @@ int main() {
     float handleSizes[3] = {0.038f, 0.038f, 0.038f};
     bool handleSizeInitialized[3]{};
     int uiFocus = 7;
+    MusicNavigation music;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
     XrTime menuLastActivity = 0;
@@ -1519,7 +1523,9 @@ int main() {
 
         const int focusBeforeInput = uiFocus;
         const int clicksBeforeInput = uiClicks;
-        bool wheelSwipeFocusChanged = false;
+        bool musicFocusChanged = false;
+        bool musicSectionChanged = false;
+        bool musicUiChanged = false;
         if (mode == SurfaceMode::OriginalDial) {
             dialInput.Update(rightHand, frameState.predictedDisplayTime);
             const int delta = dialInput.rotationSteps - previousRotationSteps;
@@ -1558,28 +1564,35 @@ int main() {
                 clickwheel.Update(rightHand, controlPose,
                                   frameState.predictedDisplayTime, activeRadius);
                 if (clickwheel.scrollSteps)
-                    uiFocus = (uiFocus + clickwheel.scrollSteps % 15 + 15) % 15;
-                const int col = uiFocus % 5, row = uiFocus / 5;
-                if (clickwheel.horizontalSteps)
-                    uiFocus = row * 5 + std::clamp(col + clickwheel.horizontalSteps, 0, 4);
-                if (clickwheel.verticalSteps)
-                    uiFocus = std::clamp(row - clickwheel.verticalSteps, 0, 2) * 5 + col;
-                wheelSwipeFocusChanged = uiFocus != focusBeforeInput &&
-                    (clickwheel.horizontalSteps || clickwheel.verticalSteps);
-                if (clickwheel.tapped) { uiSelected = uiFocus; ++uiClicks; }
+                    musicFocusChanged |= music.MoveFocus(clickwheel.scrollSteps);
+                if (clickwheel.horizontalSteps || clickwheel.verticalSteps)
+                    musicSectionChanged |= music.SwipeSection(
+                        clickwheel.horizontalSteps, -clickwheel.verticalSteps);
+                if (clickwheel.tapped && music.Select()) {
+                    uiSelected = music.focus;
+                    ++uiClicks;
+                    musicUiChanged = true;
+                }
             } else clickwheel.Reset();
         } else if (IsPadMode(mode)) {
             if (canInteract) {
                 touchpad.Update(rightHand, controlPose,
                                 frameState.predictedDisplayTime, activeRadius);
-                const int col = uiFocus % 5, row = uiFocus / 5;
-                if (touchpad.horizontalSteps)
-                    uiFocus = row * 5 + std::clamp(col + touchpad.horizontalSteps, 0, 4);
-                if (touchpad.verticalSteps)
-                    uiFocus = std::clamp(row - touchpad.verticalSteps, 0, 2) * 5 + col;
-                if (touchpad.tapped) { uiSelected = uiFocus; ++uiClicks; }
+                if (touchpad.horizontalSteps || touchpad.verticalSteps)
+                    musicFocusChanged |= music.MoveFocus(
+                        touchpad.horizontalSteps - touchpad.verticalSteps);
+                if (touchpad.swipeHorizontalSteps || touchpad.swipeVerticalSteps)
+                    musicSectionChanged |= music.SwipeSection(
+                        touchpad.swipeHorizontalSteps, -touchpad.swipeVerticalSteps);
+                if (touchpad.tapped && music.Select()) {
+                    uiSelected = music.focus;
+                    ++uiClicks;
+                    musicUiChanged = true;
+                }
             } else touchpad.Reset();
         }
+        musicUiChanged |= musicFocusChanged || musicSectionChanged;
+        if (IsWheelMode(mode) || IsPadMode(mode)) uiFocus = music.focus;
         if (mode == SurfaceMode::MetaDpad && !menuOpen && supportsMicrogestures) {
             const Microgesture gesture = AppInput_microgesture();
             const int col = uiFocus % 5, row = uiFocus / 5;
@@ -1594,8 +1607,9 @@ int main() {
             if (gesture != Microgesture::None) ++microgestureCount;
         }
 #if defined(XR_USE_PLATFORM_ANDROID)
-        if (uiFocus != focusBeforeInput) {
-            const jmethodID sound = wheelSwipeFocusChanged ? playSwipeSound : playFocusSound;
+        if (musicSectionChanged || musicFocusChanged ||
+            ((!IsWheelMode(mode) && !IsPadMode(mode)) && uiFocus != focusBeforeInput)) {
+            const jmethodID sound = musicSectionChanged ? playSwipeSound : playFocusSound;
             if (sound) Env->CallVoidMethod(androidApp->activity->clazz, sound);
         }
         if (uiClicks != clicksBeforeInput && playClickSound)
@@ -1607,11 +1621,16 @@ int main() {
         app.appRenderer.scene.SetUiFocus(uiFocus);
         app.appRenderer.scene.SetUiMode(static_cast<int>(mode));
         app.appRenderer.scene.SetUiSelection(uiSelected, uiClicks);
+        if (musicUiChanged) app.appRenderer.scene.UiDirty = true;
 #if defined(XR_USE_PLATFORM_ANDROID)
-        if (app.appRenderer.scene.UiDirty && renderMusicPanel) {
+        const bool animatingPanel = isMusicPanelAnimating &&
+            Env->CallBooleanMethod(androidApp->activity->clazz, isMusicPanelAnimating);
+        if ((app.appRenderer.scene.UiDirty || animatingPanel) && renderMusicPanel) {
             auto pixels = static_cast<jintArray>(Env->CallObjectMethod(
                 androidApp->activity->clazz, renderMusicPanel,
-                uiFocus, uiSelected, static_cast<int>(mode)));
+                music.section, music.level, music.focus,
+                music.activeAlbum, music.selectedTrack, music.playing ? 1 : 0,
+                static_cast<int>(mode)));
             constexpr int panelPixels = 640 * 400;
             if (pixels && Env->GetArrayLength(pixels) == panelPixels) {
                 std::vector<jint> argb(panelPixels);
@@ -1626,6 +1645,7 @@ int main() {
                 }
             }
             if (pixels) Env->DeleteLocalRef(pixels);
+            app.appRenderer.scene.UiDirty = true;
             if (Env->ExceptionCheck()) {
                 Env->ExceptionDescribe();
                 Env->ExceptionClear();
@@ -1702,7 +1722,7 @@ int main() {
                 thinDialInput.pressCount, uiFocus + 1, uiSelected + 1);
         } else if (IsWheelMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "WHEEL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d  SWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
+                "WHEEL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d  SWIPE H %+d V %+d\nTAPS %d  AREA %d  ITEM %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
@@ -1711,10 +1731,11 @@ int main() {
                 surfaceResizer.dragging ? "YES" : "NO",
                 clickwheel.contact ? "TOUCH" : "AWAY",
                 clickwheel.scrollSteps, clickwheel.horizontalSteps,
-                clickwheel.verticalSteps, clickwheel.clicks, uiFocus + 1);
+                clickwheel.verticalSteps, clickwheel.clicks,
+                music.section + 1, music.focus + 1);
         } else if (IsPadMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "PAD / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nSWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
+                "PAD / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nMOVE H %+d V %+d  SWIPE H %+d V %+d\nTAPS %d  AREA %d  ITEM %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
@@ -1723,7 +1744,8 @@ int main() {
                 surfaceResizer.dragging ? "YES" : "NO",
                 touchpad.contact ? "TOUCH" : "AWAY",
                 touchpad.horizontalSteps, touchpad.verticalSteps,
-                touchpad.taps, uiFocus + 1);
+                touchpad.swipeHorizontalSteps, touchpad.swipeVerticalSteps,
+                touchpad.taps, music.section + 1, music.focus + 1);
         } else {
             snprintf(debugText, sizeof(debugText),
                 "VIRTUAL COMAND / META DPAD\nMICROGESTURE %s\nRIGHT HAND ONLY\nTHUMB ON INDEX SIDE\nSWIPE L/R/U/D: FOCUS\nTHUMB TAP: SELECT\nLAST %s  COUNT %d\nFOCUS %02d  SELECT %02d",

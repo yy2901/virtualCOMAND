@@ -67,8 +67,15 @@ public class NativeActivity extends android.app.NativeActivity {
             focusSoundPool.play(swipeSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
     }
 
-    public int[] renderMusicPanel(int focus, int selected, int mode) {
-        return musicPanelRenderer.render(focus, selected, mode);
+    public int[] renderMusicPanel(int section, int level, int focus,
+                                  int activeAlbum, int selectedTrack,
+                                  int playing, int mode) {
+        return musicPanelRenderer.render(section, level, focus,
+                                         activeAlbum, selectedTrack, playing, mode);
+    }
+
+    public boolean isMusicPanelAnimating() {
+        return musicPanelRenderer.isAnimating();
     }
 
     @Override

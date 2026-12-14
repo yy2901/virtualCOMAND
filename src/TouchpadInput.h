@@ -10,6 +10,8 @@ struct TouchpadInput {
     bool tapped = false;
     int horizontalSteps = 0;
     int verticalSteps = 0;
+    int swipeHorizontalSteps = 0;
+    int swipeVerticalSteps = 0;
     int taps = 0;
 
     void Reset();
@@ -28,6 +30,10 @@ private:
     float startY = 0.0f;
     float lowestY = 0.0f;
     bool pressed = false;
+    bool multiGesture = false;
+    bool multiSwipeDone = false;
+    unsigned multiFingerMask = 0;
+    float multiStartX = 0.0f, multiStartZ = 0.0f;
     XrTime touchStart = 0;
     XrTime lastTapTime = 0;
 };
