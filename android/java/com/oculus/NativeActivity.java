@@ -28,6 +28,8 @@ public class NativeActivity extends android.app.NativeActivity {
     private int swipeSoundId;
     private volatile boolean swipeSoundReady;
     private MusicPanelRenderer musicPanelRenderer;
+    private android.media.MediaPlayer localPlayer;
+    private int localAlbum = -1, localTrack = -1;
 
     @Override
     protected void onCreate(android.os.Bundle state) {
@@ -67,11 +69,48 @@ public class NativeActivity extends android.app.NativeActivity {
             focusSoundPool.play(swipeSoundId, 0.70f, 0.70f, 1, 0, 1.0f);
     }
 
-    public int[] renderMusicPanel(int section, int level, int focus,
+    public int[] renderMusicPanel(int section, int level, int focus, int artist,
                                   int activeAlbum, int selectedTrack,
-                                  int playing, int mode) {
-        return musicPanelRenderer.render(section, level, focus,
-                                         activeAlbum, selectedTrack, playing, mode);
+                                  int playing, int progress, int mode) {
+        return musicPanelRenderer.render(section, level, focus, artist,
+                                         activeAlbum, selectedTrack, playing, progress, mode);
+    }
+
+    public void syncMusicPlayback(int album, int track, int playing, int progress) {
+        if (album < 0 || album >= MusicLibrary.ALBUMS.length ||
+            track < 0 || track >= MusicLibrary.ALBUMS[album].tracks.length) {
+            if (localPlayer != null) { localPlayer.release(); localPlayer = null; }
+            localAlbum = localTrack = -1;
+            return;
+        }
+        try {
+            if (localPlayer == null || localAlbum != album || localTrack != track) {
+                if (localPlayer != null) localPlayer.release();
+                localPlayer = new android.media.MediaPlayer();
+                try (android.content.res.AssetFileDescriptor audio =
+                         getAssets().openFd("audio/xeno_tone.mp3")) {
+                    localPlayer.setDataSource(audio.getFileDescriptor(),
+                        audio.getStartOffset(), audio.getLength());
+                }
+                localPlayer.prepare();
+                localPlayer.setLooping(true);
+                localAlbum = album; localTrack = track;
+            }
+            int target = localPlayer.getDuration() * Math.max(0,Math.min(1000,progress)) / 1000;
+            localPlayer.seekTo(target);
+            if (playing != 0 && !localPlayer.isPlaying()) localPlayer.start();
+            if (playing == 0 && localPlayer.isPlaying()) localPlayer.pause();
+        } catch (Exception error) {
+            android.util.Log.e("VirtualCOMAND", "Local Xeno Tone playback failed", error);
+            if (localPlayer != null) localPlayer.release();
+            localPlayer = null;
+        }
+    }
+
+    public int getMusicPositionPermille() {
+        if (localPlayer == null || !localPlayer.isPlaying() || localPlayer.getDuration() <= 0)
+            return -1;
+        return localPlayer.getCurrentPosition() * 1000 / localPlayer.getDuration();
     }
 
     public boolean isMusicPanelAnimating() {
@@ -85,6 +124,8 @@ public class NativeActivity extends android.app.NativeActivity {
         swipeSoundReady = false;
         if (focusSoundPool != null) focusSoundPool.release();
         focusSoundPool = null;
+        if (localPlayer != null) localPlayer.release();
+        localPlayer = null;
         super.onDestroy();
     }
 }

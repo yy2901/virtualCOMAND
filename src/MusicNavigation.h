@@ -2,38 +2,61 @@
 
 #include <algorithm>
 
-// Four CarPlay-style destinations. Cover Flow exists only at the album level.
+// Playlists, Albums and Artists share the upper area. Now Playing fills the bottom.
 struct MusicNavigation {
-    int section = 0;          // Featured, Marc Brauner, Kaikobad, Now Playing
-    int level = 0;            // 0: albums, 1: tracks
+    int section = 1;
+    int previousSection = 1;
+    int level = 0; // Album sections: covers/tracks. Artists: artists/covers/tracks.
     int focus = 0;
+    int artist = 0;
     int activeAlbum = -1;
     int selectedTrack = -1;
+    int progress = 0; // Per mille.
     bool playing = false;
 
-    static int AlbumFor(int section, int index) {
-        static constexpr int albums[3][5] = {
-            {0, 1, 2, 3, 4}, {0, 1, 2, -1, -1}, {3, 4, -1, -1, -1}};
-        if (section < 0 || section > 2 || index < 0 || index >= 5) return -1;
-        return albums[section][index];
+    static constexpr int AlbumCount = 9;
+    static int AlbumFor(int section, int index, int artist = 0) {
+        static constexpr int order[] = {5, 3, 8, 0, 1, 2, 4, 6, 7};
+        static constexpr int marc[] = {5, 0, 1, 2, 6, 7};
+        static constexpr int kaiko[] = {3, 4};
+        if (index < 0) return -1;
+        if ((section == 0 || section == 1) && index < 9) return order[index];
+        if (section == 2 && artist == 0 && index < 6) return marc[index];
+        if (section == 2 && artist == 1 && index < 2) return kaiko[index];
+        if (section == 2 && artist == 2 && index == 0) return 8;
+        return -1;
     }
 
     static int TrackCount(int album) {
-        static constexpr int counts[5] = {3, 4, 4, 10, 9};
-        return album >= 0 && album < 5 ? counts[album] : 0;
+        static constexpr int counts[AlbumCount] = {3, 4, 4, 10, 9, 5, 5, 5, 3};
+        return album >= 0 && album < AlbumCount ? counts[album] : 0;
     }
+    static bool HasAudio(int album, int track) {
+        return album >= 0 && album < AlbumCount && track >= 0 && track < TrackCount(album);
+    }
+    int AlbumCountHere() const {
+        if (section != 2) return 9;
+        return artist == 0 ? 6 : artist == 1 ? 2 : 1;
+    }
+    bool OnTracks() const { return section == 2 ? level == 2 : level == 1; }
 
     int Count() const {
-        if (section == 3) return 3; // Previous, play/pause, next.
-        if (level == 1) return TrackCount(activeAlbum) + 1; // Back row.
-        static constexpr int counts[3] = {5, 3, 2};
-        return counts[section];
+        if (section == 3) return 1;
+        if (OnTracks()) return TrackCount(activeAlbum) + 1;
+        if (section == 2 && level == 0) return 3;
+        return AlbumCountHere() + (section == 2 ? 1 : 0);
     }
 
     bool SwipeSection(int horizontal, int vertical) {
-        const int col = section % 2, row = section / 2;
-        const int next = std::clamp(row + vertical, 0, 1) * 2 +
-                         std::clamp(col + horizontal, 0, 1);
+        if (section == 3) {
+            if (horizontal) return SkipTrack(horizontal);
+            if (vertical < 0) { section = previousSection; level = 0; focus = 0; return true; }
+            return false;
+        }
+        if (vertical > 0) {
+            previousSection = section; section = 3; level = 0; focus = 0; return true;
+        }
+        const int next = std::clamp(section + horizontal, 0, 2);
         if (next == section) return false;
         section = next;
         level = 0;
@@ -41,8 +64,23 @@ struct MusicNavigation {
         return true;
     }
 
+    bool SkipTrack(int direction) {
+        const int count = TrackCount(activeAlbum);
+        if (count == 0 || selectedTrack < 0 || !direction) return false;
+        selectedTrack = (selectedTrack + (direction > 0 ? 1 : count - 1)) % count;
+        progress = 0;
+        playing = false;
+        return true;
+    }
+
     bool MoveFocus(int delta) {
         if (delta == 0) return false;
+        if (section == 3) {
+            const int next = std::clamp(progress + delta * 40, 0, 1000);
+            if (next == progress) return false;
+            progress = next;
+            return true;
+        }
         const int next = std::clamp(focus + delta, 0, Count() - 1);
         if (next == focus) return false;
         focus = next;
@@ -52,31 +90,35 @@ struct MusicNavigation {
     bool Select() {
         if (section == 3) {
             if (activeAlbum < 0 || selectedTrack < 0) return false;
-            if (focus == 0)
-                selectedTrack = (selectedTrack + TrackCount(activeAlbum) - 1) %
-                                TrackCount(activeAlbum);
-            else if (focus == 1) playing = !playing;
-            else selectedTrack = (selectedTrack + 1) % TrackCount(activeAlbum);
+            playing = !playing;
             return true;
         }
-        if (level == 0) {
-            activeAlbum = AlbumFor(section, focus);
+        if (section == 2 && level == 0) {
+            artist = focus; level = 1; focus = 0; return true;
+        }
+        if (!OnTracks()) {
+            if (section == 2 && focus == 0) { level = 0; focus = artist; return true; }
+            activeAlbum = AlbumFor(section, focus - (section == 2 ? 1 : 0), artist);
             if (activeAlbum < 0) return false;
-            level = 1;
+            level = section == 2 ? 2 : 1;
             focus = 0;
             return true;
         }
         if (focus == 0) {
-            level = 0;
-            for (int i = 0; i < Count(); ++i) {
-                if (AlbumFor(section, i) == activeAlbum) { focus = i; break; }
+            level = section == 2 ? 1 : 0;
+            for (int i = 0; i < AlbumCountHere(); ++i) {
+                if (AlbumFor(section, i, artist) == activeAlbum) {
+                    focus = i + (section == 2 ? 1 : 0); break;
+                }
             }
             return true;
         }
         selectedTrack = focus - 1;
+        previousSection = section;
         section = 3;
         level = 0;
-        focus = 1;
+        focus = 0;
+        progress = 0;
         playing = false;
         return true;
     }

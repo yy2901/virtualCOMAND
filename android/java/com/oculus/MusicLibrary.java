@@ -1,6 +1,6 @@
 package com.oculus;
 
-/** Offline metadata mock. Artwork is drawn locally; no audio or artist image is bundled. */
+/** Offline album metadata and locally bundled covers. Only Xeno Tone has audio. */
 final class MusicLibrary {
     static final class Album {
         final String title, artist, year, source;
@@ -19,7 +19,8 @@ final class MusicLibrary {
         }
     }
 
-    static final String[] SECTIONS = {"Home", "Marc Brauner", "Kaikobad", "Now Playing"};
+    static final String[] SECTIONS = {"Playlists", "Albums", "Artists", "Now Playing"};
+    static final String[] ARTISTS = {"Marc Brauner", "Kaikobad", "no_4mat"};
     static final Album[] ALBUMS = {
         new Album("Comin' Through", "Marc Brauner", "2025",
             "https://marcbrauner.bandcamp.com/album/comin-through-ep",
@@ -44,14 +45,35 @@ final class MusicLibrary {
             0xffc4a6ef, 0xff525b9c,
             "Walking Wounded", "Over 2019", "Anywhere", "Afterimage",
             "Turn Echo", "Open Paradise", "Afterimage (Slowed Version)",
-            "Turn Echo (Vocal Version)", "Turn Echo (Slowed Version)")
+            "Turn Echo (Vocal Version)", "Turn Echo (Slowed Version)"),
+        new Album("Sad But Ambitious EP", "Marc Brauner", "2019",
+            "https://houseumrecords.bandcamp.com/album/sad-but-ambitious-ep",
+            0xff555555, 0xff222222,
+            "He Said It", "Reach For You", "Sad But Ambitious", "In A Dream",
+            "No Title Yet"),
+        new Album("Patience EP", "Marc Brauner", "2021",
+            "https://marcbrauner.bandcamp.com/album/patience-ep",
+            0xff555555, 0xff222222,
+            "Your Heart", "Optimist", "Be Patient", "Faster", "In Love"),
+        new Album("Beer & Breakbeat", "Marc Brauner", "2020",
+            "https://marcbrauner.bandcamp.com/album/beer-breakbeat",
+            0xff555555, 0xff222222,
+            "I Can't Forget You", "Beer & Breakbeat", "This Is For",
+            "Shake", "This Is For (Moodrich Remix)"),
+        new Album("City Boy", "no_4mat", "2020",
+            "https://no4mat.bandcamp.com/album/city-boy-artist-edition",
+            0xff555555, 0xff222222,
+            "ResistenZ", "Xeno Tone", "XistenZ")
     };
 
-    static int albumIndex(int section, int focus) {
-        int[][] sections = {{0, 1, 2, 3, 4}, {0, 1, 2}, {3, 4}};
-        return section >= 0 && section < sections.length &&
-               focus >= 0 && focus < sections[section].length
-            ? sections[section][focus] : -1;
+    static int albumIndex(int section, int focus, int artist) {
+        int[] order = {5, 3, 8, 0, 1, 2, 4, 6, 7};
+        int[][] artists = {{5, 0, 1, 2, 6, 7}, {3, 4}, {8}};
+        if (focus < 0) return -1;
+        if (section < 2) return focus < order.length ? order[focus] : -1;
+        if (section == 2 && artist >= 0 && artist < artists.length)
+            return focus < artists[artist].length ? artists[artist][focus] : -1;
+        return -1;
     }
 
     private MusicLibrary() {}
