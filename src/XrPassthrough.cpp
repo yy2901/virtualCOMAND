@@ -1554,6 +1554,11 @@ int main() {
                                   frameState.predictedDisplayTime, activeRadius);
                 if (clickwheel.scrollSteps)
                     uiFocus = (uiFocus + clickwheel.scrollSteps % 15 + 15) % 15;
+                const int col = uiFocus % 5, row = uiFocus / 5;
+                if (clickwheel.horizontalSteps)
+                    uiFocus = row * 5 + std::clamp(col + clickwheel.horizontalSteps, 0, 4);
+                if (clickwheel.verticalSteps)
+                    uiFocus = std::clamp(row - clickwheel.verticalSteps, 0, 2) * 5 + col;
                 if (clickwheel.tapped) { uiSelected = uiFocus; ++uiClicks; }
             } else clickwheel.Reset();
         } else if (IsPadMode(mode)) {
@@ -1663,7 +1668,7 @@ int main() {
                 thinDialInput.pressCount, uiFocus + 1, uiSelected + 1);
         } else if (IsWheelMode(mode)) {
             snprintf(debugText, sizeof(debugText),
-                "WHEEL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d\nTAPS %d  FOCUS %02d",
+                "WHEEL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d  SWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",
                 palmMode ? "LEFT PALM" : "HANDLE",
                 controlAvailable ? "READY" : "WAITING",
                 handleManipulator.dragging ? "DRAGGING" : "READY",
@@ -1671,7 +1676,8 @@ int main() {
                 planePoints, planeStatus, activeRadius * 200.0f,
                 surfaceResizer.dragging ? "YES" : "NO",
                 clickwheel.contact ? "TOUCH" : "AWAY",
-                clickwheel.scrollSteps, clickwheel.clicks, uiFocus + 1);
+                clickwheel.scrollSteps, clickwheel.horizontalSteps,
+                clickwheel.verticalSteps, clickwheel.clicks, uiFocus + 1);
         } else if (IsPadMode(mode)) {
             snprintf(debugText, sizeof(debugText),
                 "PAD / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nSWIPE H %+d V %+d\nTAPS %d  FOCUS %02d",

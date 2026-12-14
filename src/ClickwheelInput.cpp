@@ -6,10 +6,15 @@
 void ClickwheelInput::Reset() {
     tapped = false;
     scrollSteps = 0;
+    horizontalSteps = 0;
+    verticalSteps = 0;
     contact = false;
     touchStart = 0;
     maxTravel = 0.0f;
     pressed = false;
+    multiGesture = false;
+    multiSwipeDone = false;
+    multiFingerMask = 0;
     scrolled = false;
     armed = true;
     tapEligible = false;
@@ -20,13 +25,85 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
                              const OVR::Posef& pose, XrTime time, float radius) {
     tapped = false;
     scrollSteps = 0;
-    constexpr XrHandJointEXT tip = XR_HAND_JOINT_INDEX_TIP_EXT;
-    if (!hand.isActive ||
-        !(hand.jointLocations[tip].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+    horizontalSteps = 0;
+    verticalSteps = 0;
+    if (!hand.isActive) {
         Reset();
         return;
     }
-    const OVR::Vector3f local = OVR::Matrix4f(pose).Inverted().Transform(
+    const OVR::Matrix4f inversePose = OVR::Matrix4f(pose).Inverted();
+    // Keep the same fingertips throughout a swipe so entering/leaving fingers
+    // cannot jump the centroid and create a false direction.
+    constexpr XrHandJointEXT fingers[] = {
+        XR_HAND_JOINT_INDEX_TIP_EXT, XR_HAND_JOINT_MIDDLE_TIP_EXT,
+        XR_HAND_JOINT_RING_TIP_EXT, XR_HAND_JOINT_LITTLE_TIP_EXT};
+    unsigned touchingMask = 0;
+    float fingerX[4]{}, fingerZ[4]{};
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto& joint = hand.jointLocations[fingers[i]];
+        if (!(joint.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) continue;
+        const OVR::Vector3f point = inversePose.Transform(OvrFromXr(joint.pose.position));
+        const float fingerRadius = std::clamp(joint.radius, 0.003f, 0.015f);
+        if (radius > 0.0f && point.x * point.x + point.z * point.z <= radius * radius &&
+            point.y >= -0.060f && point.y <= fingerRadius + 0.010f) {
+            touchingMask |= 1u << i;
+            fingerX[i] = point.x;
+            fingerZ[i] = point.z;
+        }
+    }
+    const int touchingCount = __builtin_popcount(touchingMask);
+    if (touchingCount >= 2 || multiGesture) {
+        contact = false;
+        tapEligible = false;
+        scrolled = false;
+        turn.Reset();
+        if (!multiGesture) {
+            multiGesture = true;
+            multiSwipeDone = false;
+            multiFingerMask = touchingMask;
+            multiStartX = multiStartZ = 0.0f;
+            for (unsigned i = 0; i < 4; ++i) if (multiFingerMask & (1u << i)) {
+                multiStartX += fingerX[i];
+                multiStartZ += fingerZ[i];
+            }
+            multiStartX /= touchingCount;
+            multiStartZ /= touchingCount;
+        } else if (!multiSwipeDone &&
+                   (touchingMask & multiFingerMask) == multiFingerMask) {
+            float centerX = 0.0f, centerZ = 0.0f;
+            for (unsigned i = 0; i < 4; ++i) if (multiFingerMask & (1u << i)) {
+                centerX += fingerX[i];
+                centerZ += fingerZ[i];
+            }
+            const float count = static_cast<float>(__builtin_popcount(multiFingerMask));
+            const float dx = centerX / count - multiStartX;
+            const float dz = centerZ / count - multiStartZ;
+            constexpr float swipeDistance = 0.018f;
+            constexpr float axisRatio = 1.25f;
+            if (std::fabs(dx) >= swipeDistance &&
+                std::fabs(dx) >= std::fabs(dz) * axisRatio) {
+                horizontalSteps = dx > 0.0f ? 1 : -1;
+                multiSwipeDone = true;
+            } else if (std::fabs(dz) >= swipeDistance &&
+                       std::fabs(dz) >= std::fabs(dx) * axisRatio) {
+                verticalSteps = dz > 0.0f ? -1 : 1;
+                multiSwipeDone = true;
+            }
+        }
+        // Wait for every finger to leave before permitting another tap/turn.
+        if (touchingCount == 0) {
+            multiGesture = false;
+            multiFingerMask = 0;
+            armed = true;
+        }
+        return;
+    }
+    constexpr XrHandJointEXT tip = XR_HAND_JOINT_INDEX_TIP_EXT;
+    if (!(hand.jointLocations[tip].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+        Reset();
+        return;
+    }
+    const OVR::Vector3f local = inversePose.Transform(
         OvrFromXr(hand.jointLocations[tip].pose.position));
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
     const bool inside = radius > 0.0f &&

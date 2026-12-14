@@ -10,6 +10,8 @@ struct ClickwheelInput {
     bool tapped = false;
     int clicks = 0;
     int scrollSteps = 0;
+    int horizontalSteps = 0;
+    int verticalSteps = 0;
     bool contact = false;
 
     void Reset();
@@ -26,6 +28,10 @@ private:
     float startY = 0.0f;
     float lowestY = 0.0f;
     bool pressed = false;
+    bool multiGesture = false;
+    bool multiSwipeDone = false;
+    unsigned multiFingerMask = 0;
+    float multiStartX = 0.0f, multiStartZ = 0.0f;
     XrTime touchStart = 0;
     XrTime lastTapTime = 0;
 };
