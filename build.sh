@@ -25,6 +25,7 @@ rm -f "$sample_dir/Src/ClickwheelMath.h"
 rm -f "$sample_dir/Src/FingertipSurface.h" "$sample_dir/Src/DepthSurface.cpp" "$sample_dir/Src/DepthSurface.h"
 rm -f "$sample_dir/Src/DepthSnapper.cpp" "$sample_dir/Src/DepthSnapper.h"
 rm -f "$sample_dir/Src/ThumbIndexDialInput.cpp" "$sample_dir/Src/ThumbIndexDialInput.h"
+rm -f "$sample_dir/Src/DialGesture.h" "$sample_dir/Src/FingerRotation.h" "$sample_dir/Src/DialContact.h"
 cp "$repo_dir/CMakeLists.txt" "$sample_dir/CMakeLists.txt"
 cp "$repo_dir"/src/* "$sample_dir/Src/"
 cp "$repo_dir/android/AndroidManifest.xml" "$repo_dir/android/build.gradle" \

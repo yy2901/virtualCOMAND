@@ -1538,10 +1538,14 @@ int main() {
         }
 
         // RESET button on the left palm returns a detached surface to the hand.
+        // In Dial 5 it hides the placed dial so a flat hand can place it again.
         constexpr float resetHalfWidth = 0.022f, resetHalfLength = 0.011f;
-        const bool resetVisible = !menuOpen && family >= 0 && detached[family] &&
+        const bool dialResetVisible = mode == SurfaceMode::OriginalDial && !menuOpen &&
+            dialInput.placed && leftPalmSurface.tracked;
+        const bool resetVisible = dialResetVisible ||
+            (!menuOpen && family >= 0 && detached[family] &&
             leftPalmSurface.tracked && !handleManipulator.dragging &&
-            !thirdHandle.dragging && !surfaceResizer.dragging;
+            !thirdHandle.dragging && !surfaceResizer.dragging);
         OVR::Posef resetPose = leftPalmSurface.pose;
         resetPose.Translation += resetPose.Rotation.Rotate(OVR::Vector3f(0, 0.004f, 0));
         {
@@ -1557,7 +1561,12 @@ int main() {
                 pressed = resetVisible && over && local.y <= tipRadius + 0.008f && local.y >= -0.040f;
                 away = !over || local.y > tipRadius + 0.020f;
             }
-            if (pressed && resetArmed) {
+            if (pressed && resetArmed && dialResetVisible) {
+                resetArmed = false;
+                dialInput.RequestPlacement();
+                ++uiClicks;
+                ALOGE("Dial 5 reset: waiting for a new flat-hand placement");
+            } else if (pressed && resetArmed) {
                 detached[family] = false;
                 resetArmed = false;
                 clickwheel.Reset();
@@ -1760,8 +1769,8 @@ int main() {
         if (mode == SurfaceMode::OriginalDial) {
             dialInput.Update(rightHand, frameState.predictedDisplayTime);
             if (!menuOpen)
-                wheelNavigate(dialInput.scrollSteps, dialInput.swipeHorizontalSteps,
-                              dialInput.swipeVerticalSteps, dialInput.tapped);
+                wheelNavigate(dialInput.scrollSteps, dialInput.slideHorizontalSteps,
+                              dialInput.slideVerticalSteps, dialInput.pressed);
         }
         if (mode == SurfaceMode::Wheel) {
             if (canInteract) {
@@ -1897,7 +1906,10 @@ int main() {
         if (uiClicks != clicksBeforeInput && playClickSound)
             Env->CallVoidMethod(androidApp->activity->clazz, playClickSound);
 #endif
-        handMesh.Update(rightHand);
+        XrHandJointLocationsEXT meshHand = rightHand;
+        if (mode == SurfaceMode::OriginalDial && dialInput.visualAdjusted)
+            meshHand.jointLocations = dialInput.visualJoints;
+        handMesh.Update(meshHand);
         app.appRenderer.scene.UpdateHandMesh(
             handMesh.positions, handMesh.normals, handMesh.visible);
         app.appRenderer.scene.SetUiFocus(uiFocus);
@@ -1943,7 +1955,7 @@ int main() {
         app.appRenderer.scene.dial.Active = mode == SurfaceMode::OriginalDial ?
             dialInput.placed : controlAvailable;
         app.appRenderer.scene.dial.Pose = mode == SurfaceMode::OriginalDial ?
-            dialInput.pose : controlPose;
+            dialInput.bodyPose : controlPose;
         app.appRenderer.scene.DialRadius = mode == SurfaceMode::OriginalDial ?
             dialInput.radius : activeRadius;
         app.appRenderer.scene.SurfaceHalfWidth = activeRadius;
@@ -1973,27 +1985,20 @@ int main() {
             app.appRenderer.scene.ThirdHandleOffset = surfaceInverse.Transform(
                 root.Transform(rig->SlaveLocal()));
         }
-        if (mode == SurfaceMode::OriginalDial) {
-            // Dial-local +Y is the surface normal; positive finger degrees
-            // turn the opposite way around it.
-            const float radians = -dialInput.rotationDegrees * 0.01745329252f;
-            app.appRenderer.scene.dial.Pose.Rotation =
-                app.appRenderer.scene.dial.Pose.Rotation *
-                OVR::Quatf(OVR::Vector3f(0, 1, 0), radians);
-        }
 
         char debugText[256];
         if (mode == SurfaceMode::OriginalDial) {
             snprintf(debugText, sizeof(debugText),
-                "DIAL 5\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC  DIAL %s\nCONTACT %d/5  ROTATE %s\nTURN %.1fDEG  STEPS %d\nSWIPES %d  TAPS %d\nAREA %d  ITEM %02d",
+                "DIAL 5\nHAND %s  TIPS %d/5\nSTRAIGHT %d/5  MESH %s\nFLAT %s  ERR %.1fMM\nHOLD %d%% / 1 SEC  DIAL %s\nCONTACT %d  %s\nTURN %.0fDEG  STEPS %d\nPRESS %.1fMM  SLIDE %.1fMM\nPRESSES %d  SLIDES %d\nAREA %d  ITEM %02d",
                 dialInput.tracked ? "TRACKED" : "WAITING", dialInput.tipCount,
                 dialInput.straightFingers,
                 handMesh.visible ? "VISIBLE" : handMesh.loaded ? "WAITING" : "UNAVAILABLE",
                 dialInput.flatHand ? "YES" : "NO", dialInput.planeErrorMm,
                 int(dialInput.holdProgress * 100), dialInput.placed ? "PLACED" : "WAITING",
-                dialInput.fingersInDial, dialInput.rotating ? "YES" : "NO",
+                dialInput.contacts, dialInput.collisionLive ? "LIVE" : "CLEAR HAND",
                 dialInput.rotationDegrees, dialInput.rotationSteps,
-                dialInput.swipes, dialInput.taps, music.section + 1, music.focus + 1);
+                dialInput.pressMm, dialInput.slideMm,
+                dialInput.presses, dialInput.slides, music.section + 1, music.focus + 1);
         } else if (mode == SurfaceMode::Wheel) {
             snprintf(debugText, sizeof(debugText),
                 "WHEEL / %s\nSURFACE %s\nMOVE %s  THIRD %s\nPLANE %d/3 %s  SIZE %.0fCM\nRESIZE %s  INDEX %s\nTURN %+d  SWIPE H %+d V %+d\nTAPS %d  AREA %d  ITEM %02d",
