@@ -33,6 +33,17 @@
 #define NUM_EYES 2
 #endif
 
+// Head-locked panel: the 0.64 x 0.34 debug quad scaled by these factors, 1.2 m ahead.
+constexpr float kPanelScale = 1.25f;
+constexpr float kPanelScaleX = 1.90f * kPanelScale;
+constexpr float kPanelScaleY = 2.05f * kPanelScale;
+constexpr float kPanelDistance = 1.2f;
+// Web page fills panel rows 48..400 of 400 (below the tab bar), full width.
+constexpr float kWebScaleY = kPanelScaleY * 352.0f / 400.0f;
+constexpr float kWebOffsetY = -(24.0f / 400.0f) * 0.34f * kPanelScaleY;
+constexpr float kWebWorldWidth = 0.64f * kPanelScaleX;
+constexpr float kWebWorldHeight = 0.34f * kWebScaleY;
+
 struct Geometry {
     void Clear();
     void CreateAxes();
@@ -137,7 +148,7 @@ struct Scene {
     Program BoxProgram;
     Program DialProgram;
     Program HandleProgram;
-    Program HandOutlineProgram;
+    Program HandShadedProgram;
     Geometry Box;
     Geometry Cylinder;
     Geometry HandleBox;
@@ -154,6 +165,8 @@ struct Scene {
     float WebTextureTransform[16];
     bool WebActive;
     bool WebReady;
+    // Web page is an OpenXR quad layer under the projection layer; GL only cuts a hole.
+    bool WebLayer;
     // Music panel drawn by Android's hardware canvas into a SurfaceTexture (no CPU readback).
     GLuint PanelTexture;
     float PanelTextureTransform[16];

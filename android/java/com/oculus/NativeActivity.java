@@ -100,6 +100,10 @@ public class NativeActivity extends android.app.NativeActivity {
         appleMusicBrowser.attachTexture(textureName);
     }
 
+    public void attachAppleMusicSurface(android.view.Surface surface) {
+        appleMusicBrowser.attachSurface(surface);
+    }
+
     public float[] updateAppleMusicTexture() {
         return appleMusicBrowser.updateTexture();
     }

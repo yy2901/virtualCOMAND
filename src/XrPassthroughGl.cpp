@@ -805,7 +805,7 @@ static const char FRAGMENT_SHADER[] =
     "   outColor = fragmentColor;\n"
     "}\n";
 
-static const char HAND_OUTLINE_VERTEX_SHADER[] =
+static const char HAND_SHADED_VERTEX_SHADER[] =
     "#define NUM_VIEWS 2\n"
     "#define VIEW_ID gl_ViewID_OVR\n"
     "#extension GL_OVR_multiview2 : require\n"
@@ -823,16 +823,20 @@ static const char HAND_OUTLINE_VERTEX_SHADER[] =
     "  gl_Position = sm.ProjectionMatrix[VIEW_ID] * eye;\n"
     "}\n";
 
-static const char HAND_OUTLINE_FRAGMENT_SHADER[] =
+static const char HAND_SHADED_FRAGMENT_SHADER[] =
     "precision highp float;\n"
     "in vec3 viewPosition;\n"
     "in vec3 viewNormal;\n"
     "out vec4 outColor;\n"
     "void main() {\n"
-    "  float rim = 1.0 - abs(dot(normalize(viewNormal), normalize(-viewPosition)));\n"
-    "  float alpha = smoothstep(0.35, 0.82, rim) * 0.94;\n"
-    "  if (alpha < 0.02) discard;\n"
-    "  outColor = vec4(1.0, 1.0, 1.0, alpha);\n"
+    "  vec3 n = normalize(viewNormal);\n"
+    "  vec3 v = normalize(-viewPosition);\n"
+    "  if (dot(n, v) < 0.0) n = -n;\n"
+    "  float diffuse = max(dot(n, normalize(vec3(0.3, 0.7, 0.65))), 0.0);\n"
+    "  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);\n"
+    "  vec3 base = vec3(0.92);\n"
+    "  vec3 color = base * (0.45 + 0.55 * diffuse) + vec3(0.25) * rim;\n"
+    "  outColor = vec4(color, 1.0);\n"
     "}\n";
 
 static const char HANDLE_VERTEX_SHADER[] =
@@ -1204,7 +1208,7 @@ void Scene::Clear() {
     BoxProgram.Clear();
     DialProgram.Clear();
     HandleProgram.Clear();
-    HandOutlineProgram.Clear();
+    HandShadedProgram.Clear();
     Box.Clear();
     Cylinder.Clear();
     HandleBox.Clear();
@@ -1219,6 +1223,7 @@ void Scene::Clear() {
     UiTexture = 0;
     WebTexture = 0;
     WebActive = false;
+    WebLayer = false;
     WebReady = false;
     std::fill(std::begin(WebTextureTransform), std::end(WebTextureTransform), 0.0f);
     WebTextureTransform[0] = WebTextureTransform[5] =
@@ -1382,7 +1387,7 @@ void Scene::Create() {
     if (!HandleProgram.Create(HANDLE_VERTEX_SHADER, HANDLE_FRAGMENT_SHADER)) {
         ALOGE("Failed to compile handle material program");
     }
-    if (!HandOutlineProgram.Create(HAND_OUTLINE_VERTEX_SHADER, HAND_OUTLINE_FRAGMENT_SHADER)) {
+    if (!HandShadedProgram.Create(HAND_SHADED_VERTEX_SHADER, HAND_SHADED_FRAGMENT_SHADER)) {
         ALOGE("Failed to compile hand outline program");
     }
     Box.CreateBox();
@@ -1566,7 +1571,7 @@ void Scene::Destroy() {
     BoxProgram.Destroy();
     DialProgram.Destroy();
     HandleProgram.Destroy();
-    HandOutlineProgram.Destroy();
+    HandShadedProgram.Destroy();
     Box.Destroy();
     Cylinder.Destroy();
     HandleBox.Destroy();
@@ -1808,6 +1813,94 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
     GL(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
 
     // Meta sample tracking axes are omitted from the dial prototype.
+    // Panel and web hole first: they ignore depth, so everything else draws over them.
+    {
+#if defined(ANDROID)
+        const bool gpuPanel = scene.PanelReady && scene.WebProgram.Program != 0;
+#else
+        const bool gpuPanel = false;
+#endif
+        auto& prg = gpuPanel ? scene.WebProgram : scene.DebugProgram;
+        GL(glUseProgram(prg.Program));
+        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+        Matrix4f model = Matrix4f(scene.UiPose) *
+            Matrix4f::Scaling(kPanelScaleX, kPanelScaleY, 1.0f);
+        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            1, GL_TRUE, &model.M[0][0]));
+        GL(glActiveTexture(GL_TEXTURE0));
+#if defined(ANDROID)
+        if (gpuPanel) {
+            GL(glUniformMatrix4fv(glGetUniformLocation(prg.Program, "WebTexMatrix"),
+                1, GL_FALSE, scene.PanelTextureTransform));
+            GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, scene.PanelTexture));
+        } else
+#endif
+        GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
+        GL(glDisable(GL_DEPTH_TEST));
+        GL(glEnable(GL_BLEND));
+        GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount, GL_UNSIGNED_SHORT, nullptr));
+#if defined(ANDROID)
+        if (gpuPanel) GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
+#endif
+        GL(glBindTexture(GL_TEXTURE_2D, 0));
+        GL(glBindVertexArray(0));
+        GL(glUseProgram(0));
+    }
+#if defined(ANDROID)
+    if (scene.WebActive && scene.WebReady && scene.WebProgram.Program != 0) {
+        auto& prg = scene.WebProgram;
+        GL(glUseProgram(prg.Program));
+        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+        OVR::Posef webPose = scene.UiPose;
+        webPose.Translation += webPose.Rotation.Rotate(
+            OVR::Vector3f(0.0f, kWebOffsetY, 0.004f));
+        const Matrix4f model = Matrix4f(webPose) *
+            Matrix4f::Scaling(kPanelScaleX, kWebScaleY, 1.0f);
+        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            1, GL_TRUE, &model.M[0][0]));
+        const GLint texMatrix = glGetUniformLocation(prg.Program, "WebTexMatrix");
+        GL(glUniformMatrix4fv(texMatrix, 1, GL_FALSE, scene.WebTextureTransform));
+        GL(glActiveTexture(GL_TEXTURE0));
+        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, scene.WebTexture));
+        GL(glDisable(GL_DEPTH_TEST));
+        if (scene.WebLayer) {
+            // Write transparent black so the underlying web quad layer shows through.
+            GL(glEnable(GL_BLEND));
+            GL(glBlendFunc(GL_ZERO, GL_ZERO));
+        } else GL(glDisable(GL_BLEND));
+        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount,
+            GL_UNSIGNED_SHORT, nullptr));
+        GL(glDisable(GL_BLEND));
+        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
+        GL(glBindVertexArray(0));
+        GL(glUseProgram(0));
+    }
+#endif
+    // Shaded right-hand mesh, drawn over the panel and the web hole. It writes depth,
+    // so surfaces drawn next stay visible in front of it.
+    if (scene.HandVisible) {
+        auto& prg = scene.HandShadedProgram;
+        GL(glUseProgram(prg.Program));
+        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
+            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
+        const Matrix4f model = Matrix4f::Identity();
+        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
+            1, GL_TRUE, &model.M[0][0]));
+        GL(glDepthMask(GL_TRUE));
+        GL(glEnable(GL_DEPTH_TEST));
+        GL(glDepthFunc(GL_LEQUAL));
+        GL(glDisable(GL_CULL_FACE));
+        GL(glDisable(GL_BLEND));
+        GL(glBindVertexArray(scene.HandMesh.VertexArrayObject));
+        GL(glDrawElements(GL_TRIANGLES, scene.HandMesh.IndexCount, GL_UNSIGNED_SHORT, nullptr));
+        GL(glBindVertexArray(0));
+        GL(glUseProgram(0));
+    }
 
     if (frameIn.HasStage) {
         // stage axes
@@ -1948,90 +2041,6 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
             GL(glUseProgram(0));
         }
     }
-    {
-        // Runtime hand mesh skinned to the same joints used for dial input.
-        if (scene.HandVisible) {
-            auto& prg = scene.HandOutlineProgram;
-            GL(glUseProgram(prg.Program));
-            GL(glBindVertexArray(scene.HandMesh.VertexArrayObject));
-            GL(glBindBufferBase(GL_UNIFORM_BUFFER,
-                prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
-            const Matrix4f model = Matrix4f::Identity();
-            GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-                1, GL_TRUE, &model.M[0][0]));
-            GL(glDepthMask(GL_TRUE));
-            GL(glEnable(GL_DEPTH_TEST));
-            GL(glDisable(GL_CULL_FACE));
-            GL(glEnable(GL_BLEND));
-            GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-            GL(glDrawElements(GL_TRIANGLES, scene.HandMesh.IndexCount, GL_UNSIGNED_SHORT, nullptr));
-            GL(glDepthMask(GL_TRUE));
-            GL(glBindVertexArray(0));
-            GL(glUseProgram(0));
-        }
-    }
-    {
-#if defined(ANDROID)
-        const bool gpuPanel = scene.PanelReady && scene.WebProgram.Program != 0;
-#else
-        const bool gpuPanel = false;
-#endif
-        auto& prg = gpuPanel ? scene.WebProgram : scene.DebugProgram;
-        GL(glUseProgram(prg.Program));
-        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
-        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
-            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
-        Matrix4f model = Matrix4f(scene.UiPose) *
-            Matrix4f::Scaling(1.90f, 2.05f, 1.0f);
-        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-            1, GL_TRUE, &model.M[0][0]));
-        GL(glActiveTexture(GL_TEXTURE0));
-#if defined(ANDROID)
-        if (gpuPanel) {
-            GL(glUniformMatrix4fv(glGetUniformLocation(prg.Program, "WebTexMatrix"),
-                1, GL_FALSE, scene.PanelTextureTransform));
-            GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, scene.PanelTexture));
-        } else
-#endif
-        GL(glBindTexture(GL_TEXTURE_2D, scene.UiTexture));
-        GL(glDisable(GL_DEPTH_TEST));
-        GL(glEnable(GL_BLEND));
-        GL(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount, GL_UNSIGNED_SHORT, nullptr));
-#if defined(ANDROID)
-        if (gpuPanel) GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
-#endif
-        GL(glBindTexture(GL_TEXTURE_2D, 0));
-        GL(glBindVertexArray(0));
-        GL(glUseProgram(0));
-    }
-#if defined(ANDROID)
-    if (scene.WebActive && scene.WebReady && scene.WebProgram.Program != 0) {
-        auto& prg = scene.WebProgram;
-        GL(glUseProgram(prg.Program));
-        GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
-        GL(glBindBufferBase(GL_UNIFORM_BUFFER,
-            prg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
-        OVR::Posef webPose = scene.UiPose;
-        webPose.Translation += webPose.Rotation.Rotate(
-            OVR::Vector3f(0.0f, -0.0383f, 0.004f));
-        const Matrix4f model = Matrix4f(webPose) *
-            Matrix4f::Scaling(1.829f, 1.732f, 1.0f);
-        GL(glUniformMatrix4fv(prg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-            1, GL_TRUE, &model.M[0][0]));
-        const GLint texMatrix = glGetUniformLocation(prg.Program, "WebTexMatrix");
-        GL(glUniformMatrix4fv(texMatrix, 1, GL_FALSE, scene.WebTextureTransform));
-        GL(glActiveTexture(GL_TEXTURE0));
-        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, scene.WebTexture));
-        GL(glDisable(GL_DEPTH_TEST));
-        GL(glDisable(GL_BLEND));
-        GL(glDrawElements(GL_TRIANGLES, scene.DebugQuad.IndexCount,
-            GL_UNSIGNED_SHORT, nullptr));
-        GL(glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0));
-        GL(glBindVertexArray(0));
-        GL(glUseProgram(0));
-    }
-#endif
     if (scene.MenuOpen) {
         auto& prg = scene.DebugProgram;
         GL(glUseProgram(prg.Program));

@@ -29,8 +29,7 @@ final class AppleMusicSdk {
     static final int AUTH_REQUEST = 4047;
     static final String[] SECTIONS = {"Playlists", "Albums", "Artists"};
     static final int TABS = 0, SIDEBAR = 1, CENTER = 2, NOW = 3; // focus regions
-    // Apple Music browser tab is temporarily disabled; set to true to re-enable it.
-    static final boolean BROWSER_ENABLED = false;
+    static final boolean BROWSER_ENABLED = true;
     private static final int LAST_TAB = BROWSER_ENABLED ? 1 : 0;
     static final class Item {
         final String id, type, title, subtitle, artwork;
@@ -78,7 +77,7 @@ final class AppleMusicSdk {
     // Dial/Wheel/Pad: Now Playing ignores seek/skip until a tap unlocks it.
     private volatile boolean nowEngaged;
     private volatile int region = CENTER;
-    private volatile int tabFocus; // 0 Library, 1 Apple Music browser
+    private volatile int tabFocus; // 0 Library, 1 Web browser
     private volatile int sidebarFocus = 1;
     private volatile boolean backFocus; // Back button above the cover flow (level > 0).
     private volatile String heading = SECTIONS[1];
@@ -195,7 +194,7 @@ final class AppleMusicSdk {
     private static final int SWIPE = 0, CONTINUOUS = 1, META = 2;
 
     /**
-     * Four focus regions: TABS (Library / Apple Music), SIDEBAR (sections), CENTER (Back and the
+     * Four focus regions: TABS (Library / Web), SIDEBAR (sections), CENTER (Back and the
      * cover flow) and NOW (Now Playing).
      * kind 3: Pad/Wheel multi-finger swipe jumps between regions (horizontal skips in NOW).
      * kind 1: Pad single-finger movement, continuous D-pad inside and across regions.

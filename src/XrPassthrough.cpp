@@ -654,6 +654,8 @@ int main() {
         Env->GetMethodID(activityClass, "consumeMusicKitBrowserRequest", "()Z");
     const jmethodID attachAppleMusicTexture =
         Env->GetMethodID(activityClass, "attachAppleMusicTexture", "(I)V");
+    const jmethodID attachAppleMusicSurface =
+        Env->GetMethodID(activityClass, "attachAppleMusicSurface", "(Landroid/view/Surface;)V");
     const jmethodID updateAppleMusicTexture =
         Env->GetMethodID(activityClass, "updateAppleMusicTexture", "()[F");
     const jmethodID consumeAppleMusicTabRequest =
@@ -736,6 +738,7 @@ int main() {
     bool supportsHandMesh = false;
     bool hasHandInteraction = false;
     bool hasMicrogestures = false;
+    bool supportsSurfaceSwapchain = false;
 
     // Check the list of required extensions against what is supported by the runtime.
     {
@@ -756,6 +759,10 @@ int main() {
                         extensionProperties[i].extensionName)) hasHandInteraction = true;
             if (!strcmp(XR_META_HAND_TRACKING_MICROGESTURES_EXTENSION_NAME,
                         extensionProperties[i].extensionName)) hasMicrogestures = true;
+#if defined(XR_USE_PLATFORM_ANDROID)
+            if (!strcmp(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME,
+                        extensionProperties[i].extensionName)) supportsSurfaceSwapchain = true;
+#endif
         }
 
         for (uint32_t i = 0; i < numRequiredExtensions; i++) {
@@ -774,6 +781,10 @@ int main() {
         }
     }
     if (supportsHandMesh) enabledExtensions.push_back(XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME);
+#if defined(XR_USE_PLATFORM_ANDROID)
+    if (supportsSurfaceSwapchain)
+        enabledExtensions.push_back(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
+#endif
     const bool supportsMicrogestures = hasHandInteraction && hasMicrogestures;
     if (supportsMicrogestures) {
         enabledExtensions.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
@@ -976,13 +987,15 @@ int main() {
     float handleSizes[2] = {0.038f, 0.038f};
     int uiFocus = 7;
     MusicNavigation music;
-    int activePanelTab = 0; // Library / Apple Music browser.
-    // Apple Music browser tab is temporarily disabled; set to 1 to re-enable it.
-    constexpr int kLastPanelTab = 0;
+    int activePanelTab = 0; // Library / Web browser.
+    constexpr int kLastPanelTab = 1;
     bool musicKitConfigured = false;
-    int topTabFocus = -1;   // -1: content, 0: Library, 1: Apple Music.
+    int topTabFocus = -1;   // -1: content, 0: Library, 1: Web.
     int sidebarFocus = -1;  // -1: content, 0..2: sections, 3: Now Playing.
     bool webTextureAttached = false;
+    // Must match AppleMusicBrowser.WIDTH/HEIGHT.
+    constexpr int32_t kWebWidth = 1920, kWebHeight = 1056;
+    XrSwapchain webSwapchain = XR_NULL_HANDLE;
     bool panelTextureAttached = false;
     SurfaceMode mode = SurfaceMode::OriginalDial;
     bool menuOpen = false;
@@ -1323,7 +1336,34 @@ int main() {
             // Create the scene.
             app.appRenderer.scene.Create();
 #if defined(XR_USE_PLATFORM_ANDROID)
-            if (attachAppleMusicTexture && app.appRenderer.scene.WebTexture != 0) {
+            if (supportsSurfaceSwapchain && attachAppleMusicSurface && !webTextureAttached) {
+                PFN_xrCreateSwapchainAndroidSurfaceKHR createSurfaceSwapchain = nullptr;
+                OXR(xrGetInstanceProcAddr(app.Instance, "xrCreateSwapchainAndroidSurfaceKHR",
+                    (PFN_xrVoidFunction*)(&createSurfaceSwapchain)));
+                XrSwapchainCreateInfo info = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
+                info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT |
+                                  XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+                info.sampleCount = 1;
+                info.width = kWebWidth;
+                info.height = kWebHeight;
+                info.faceCount = 1;
+                info.arraySize = 1;
+                info.mipCount = 1;
+                jobject webSurface = nullptr;
+                if (createSurfaceSwapchain && XR_SUCCEEDED(createSurfaceSwapchain(
+                        app.Session, &info, &webSwapchain, &webSurface)) && webSurface) {
+                    Env->CallVoidMethod(androidApp->activity->clazz,
+                        attachAppleMusicSurface, webSurface);
+                    if (Env->ExceptionCheck()) {
+                        Env->ExceptionDescribe(); Env->ExceptionClear();
+                        OXR(xrDestroySwapchain(webSwapchain));
+                        webSwapchain = XR_NULL_HANDLE;
+                    } else webTextureAttached = true;
+                } else webSwapchain = XR_NULL_HANDLE;
+                app.appRenderer.scene.WebLayer = webSwapchain != XR_NULL_HANDLE;
+            }
+            if (!webTextureAttached && attachAppleMusicTexture &&
+                app.appRenderer.scene.WebTexture != 0) {
                 Env->CallVoidMethod(androidApp->activity->clazz,
                     attachAppleMusicTexture, static_cast<jint>(app.appRenderer.scene.WebTexture));
                 webTextureAttached = !Env->ExceptionCheck();
@@ -1366,12 +1406,12 @@ int main() {
                           frameState.predictedDisplayTime, &headLocation));
         const XrPosef xfLocalFromHead = headLocation.pose;
         const OVR::Posef headPose = OvrFromXr(headLocation.pose);
-        app.appRenderer.scene.UiPose = headPose;
-        app.appRenderer.scene.UiPose.Translation +=
-            headPose.Rotation.Rotate(OVR::Vector3f(0, 0, -1.2f));
-        app.appRenderer.scene.DebugPose = headPose;
-        app.appRenderer.scene.DebugPose.Translation +=
-            headPose.Rotation.Rotate(OVR::Vector3f(0, 0.55f, -1.2f));
+        // 3DoF-fixed panels: they follow head position but keep the local space's
+        // orientation (forward after the last recenter), so turning the head looks around them.
+        app.appRenderer.scene.UiPose = OVR::Posef(OVR::Quatf::Identity(),
+            headPose.Translation + OVR::Vector3f(0, 0, -kPanelDistance));
+        app.appRenderer.scene.DebugPose = OVR::Posef(OVR::Quatf::Identity(),
+            headPose.Translation + OVR::Vector3f(0, 0.55f, -1.2f));
 
         XrHandJointLocationEXT leftJoints[XR_HAND_JOINT_COUNT_EXT]{};
         XrHandJointLocationsEXT leftHand{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
@@ -2243,6 +2283,24 @@ int main() {
             app.Layers[app.LayerCount++].Passthrough = passthroughLayerInfo;
         }
 
+#if defined(XR_USE_PLATFORM_ANDROID)
+        if (webSwapchain != XR_NULL_HANDLE && app.appRenderer.scene.WebActive &&
+            app.appRenderer.scene.WebReady) {
+            // Same pose as the GL panel; the projection layer leaves a hole over it.
+            const OVR::Posef& ui = app.appRenderer.scene.UiPose;
+            const OVR::Vector3f webCenter =
+                ui.Translation + ui.Rotation.Rotate(OVR::Vector3f(0.0f, kWebOffsetY, 0.004f));
+            XrCompositionLayerQuad webLayer = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+            webLayer.space = app.LocalSpace;
+            webLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            webLayer.subImage.swapchain = webSwapchain;
+            webLayer.subImage.imageRect.extent = {kWebWidth, kWebHeight};
+            webLayer.pose.orientation = {ui.Rotation.x, ui.Rotation.y, ui.Rotation.z, ui.Rotation.w};
+            webLayer.pose.position = {webCenter.x, webCenter.y, webCenter.z};
+            webLayer.size = {kWebWorldWidth, kWebWorldHeight};
+            app.Layers[app.LayerCount++].Quad = webLayer;
+        }
+#endif
         XrCompositionLayerProjection proj_layer = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         proj_layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT |
                                 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -2286,6 +2344,7 @@ int main() {
     AppInput_shutdown();
 
     OXR(xrDestroySwapchain(app.ColorSwapChain));
+    if (webSwapchain != XR_NULL_HANDLE) OXR(xrDestroySwapchain(webSwapchain));
     OXR(xrDestroySpace(app.HeadSpace));
     OXR(xrDestroySpace(app.LocalSpace));
     // StageSpace is optional.

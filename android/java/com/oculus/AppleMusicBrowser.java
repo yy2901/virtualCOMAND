@@ -18,10 +18,13 @@ import org.json.JSONArray;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Apple Music WebView composed by Android into a GPU SurfaceTexture. */
+/** Web tab (apple.com) WebView composed by Android into a GPU SurfaceTexture. */
 final class AppleMusicBrowser {
-    static final int WIDTH = 1232, HEIGHT = 676;
-    private static final String URL = "https://music.apple.com/";
+    // Fills the panel below the tab bar at roughly the headset's native pixel density.
+    // Must match kWebWidth/kWebHeight in XrPassthrough.cpp. DPI keeps a 1024px CSS layout.
+    static final int WIDTH = 1920, HEIGHT = 1056, CSS_WIDTH = 1024;
+    private static final float[] IDENTITY = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    private static final String URL = "https://www.apple.com/";
     private static final String PREFS = "apple_music_browser";
     private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -36,7 +39,10 @@ final class AppleMusicBrowser {
     private volatile int focusIndex = 1; // 0/1 are the native tabs; page elements start at 2.
     private volatile int focusX, focusY, focusW, focusH;
     private volatile boolean active;
-    private volatile String status = "Opening Apple Music";
+    // True when the surface belongs to an OpenXR compositor layer instead of a GL texture.
+    private volatile boolean layerSurface;
+    private volatile boolean contentVisible;
+    private volatile String status = "Opening apple.com";
 
     AppleMusicBrowser(Activity activity) { this.activity = activity; }
 
@@ -51,7 +57,7 @@ final class AppleMusicBrowser {
 
     // Called from the OpenXR GL thread after the external texture is created.
     void attachTexture(int textureName) {
-        if (surfaceTexture != null) return;
+        if (surfaceTexture != null || surface != null) return;
         surfaceTexture = new SurfaceTexture(textureName);
         surfaceTexture.setDefaultBufferSize(WIDTH, HEIGHT);
         surfaceTexture.setOnFrameAvailableListener(
@@ -60,8 +66,17 @@ final class AppleMusicBrowser {
         if (active) ui.post(this::create);
     }
 
+    // Surface from an OpenXR Android surface swapchain, composited directly by the runtime.
+    void attachSurface(Surface layer) {
+        if (surface != null || layer == null) return;
+        layerSurface = true;
+        surface = layer;
+        if (active) ui.post(this::create);
+    }
+
     // Called only on the GL thread with its EGL context current.
     float[] updateTexture() {
+        if (layerSurface) return contentVisible ? IDENTITY : null;
         SurfaceTexture texture = surfaceTexture;
         if (texture == null || !frameAvailable.getAndSet(false)) return null;
         try {
@@ -90,8 +105,8 @@ final class AppleMusicBrowser {
             (DisplayManager) activity.getSystemService(Activity.DISPLAY_SERVICE);
         try {
             virtualDisplay = displayManager.createVirtualDisplay(
-                "Apple Music XR", WIDTH, HEIGHT,
-                activity.getResources().getDisplayMetrics().densityDpi,
+                "COMAND Web", WIDTH, HEIGHT,
+                android.util.DisplayMetrics.DENSITY_DEFAULT * WIDTH / CSS_WIDTH,
                 surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION |
                          DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
         } catch (RuntimeException error) {
@@ -132,13 +147,17 @@ final class AppleMusicBrowser {
                 focusIndex = 1;
                 ++version;
             }
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                contentVisible = true;
+            }
             @Override public void onPageFinished(WebView view, String url) {
+                contentVisible = true;
                 status = "";
                 ++version;
                 CookieManager.getInstance().flush();
                 android.net.Uri page = android.net.Uri.parse(url);
                 if ("https".equals(page.getScheme()) &&
-                    "music.apple.com".equals(page.getHost())) {
+                    "www.apple.com".equals(page.getHost())) {
                     activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
                         .putString("last_page",
                             page.buildUpon().clearQuery().fragment(null).build().toString())
@@ -175,7 +194,7 @@ final class AppleMusicBrowser {
     void navigate(int kind, int dx, int dy) {
         ui.post(() -> {
             if (web == null) return;
-            // DOM is queried each time so Apple Music can replace its dynamic page.
+            // DOM is queried each time so dynamic pages can replace their content.
             String script = "(function(){"
                 + "let all=[];function scan(root){for(let e of root.querySelectorAll('a[href],button,input,select,textarea,[tabindex],[role=button]')){"
                 + "let r=e.getBoundingClientRect(),s=getComputedStyle(e);"
@@ -189,13 +208,14 @@ final class AppleMusicBrowser {
                 + "for(let j=0;j<n;j++){if(j===i)continue;let b=rect(j),vx=b.x+b.width/2-ax,vy=b.y+b.height/2-ay;"
                 + "let along=vx*dx+vy*dy,cross=Math.abs(vx*dy-vy*dx);"
                 + "if(along<=3||cross>along*2.2)continue;let s=along+cross*2;if(s<score){score=s;best=j;}}"
+                + "if(best<0&&dy<0&&i>=2)best=1;if(best<0&&dy>0&&i<2&&n>2)best=2;"
                 + "if(best>=0)i=best;}"
                 + "let action=-1;if(kind===2){if(i<2)action=i;else {let e=all[i-2];e.focus();e.click();"
                 + "if(e.matches('input,textarea,[contenteditable=true]'))action=2;}}"
                 + "if(window.__comandOutline){window.__comandOutline.style.outline='';window.__comandOutline=null;}"
                 + "if(i>=2){let e=all[i-2];if(kind!==2){e.focus({preventScroll:true});e.scrollIntoView({block:'nearest',inline:'nearest'});}"
                 + "e.style.outline='3px solid #bde6ff';e.style.outlineOffset='2px';window.__comandOutline=e;}"
-                + "window.__comandFocusIndex=i;let r=rect(i),sx=innerWidth?1232/innerWidth:1,sy=innerHeight?676/innerHeight:1;"
+                + "window.__comandFocusIndex=i;let r=rect(i),sx=innerWidth?1280/innerWidth:1,sy=innerHeight?704/innerHeight:1;"
                 + "return [i,Math.round(r.x*sx),Math.round(r.y*sy),Math.round(r.width*sx),Math.round(r.height*sy),action];"
                 + "})()";
             web.evaluateJavascript(script, result -> {
@@ -230,7 +250,8 @@ final class AppleMusicBrowser {
             if (web != null) { web.destroy(); web = null; }
             if (presentation != null) { presentation.dismiss(); presentation = null; }
             if (virtualDisplay != null) { virtualDisplay.release(); virtualDisplay = null; }
-            if (surface != null) { surface.release(); surface = null; }
+            if (surface != null && !layerSurface) surface.release();
+            surface = null;
             if (surfaceTexture != null) { surfaceTexture.release(); surfaceTexture = null; }
         });
     }

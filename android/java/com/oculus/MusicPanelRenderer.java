@@ -460,6 +460,7 @@ final class MusicPanelRenderer {
 
         if (activeTab==0 && musicKit.configured())
             tabFocus=musicKit.region()==AppleMusicSdk.TABS?musicKit.tabFocus():-1;
+        if (activeTab==1) tabFocus=browser.focusIndex()<2?browser.focusIndex():-1;
         canvas.drawColor(0xff080b10);
         canvas.save();
         canvas.scale(2f,2f);
@@ -473,13 +474,12 @@ final class MusicPanelRenderer {
             if (tabFocus==i) glass(x,8,w,35,10,true);
             else box(x,8,w,35,10,i==activeTab?0xff2b3846:0xff131a23);
             boolean disabled=i==1 && !AppleMusicSdk.BROWSER_ENABLED;
-            text(i==0?"LIBRARY":"APPLE MUSIC",x+13,31,13,disabled?gray(95):Color.WHITE,
+            text(i==0?"LIBRARY":"WEB",x+13,31,13,disabled?gray(95):Color.WHITE,
                 i==activeTab,w-25);
             if (i==activeTab) box(x+10,40,w-20,2,1,0xffd8eaff);
         }
         text("COMAND",523,32,14,gray(172),true,105);
         if (activeTab==1) {
-            box(12,53,616,338,12,0xff10161e);
             if (!browser.status().isEmpty())
                 text(browser.status(),32,220,18,Color.WHITE,true,565);
             renderedBrowserVersion=browser.version();
