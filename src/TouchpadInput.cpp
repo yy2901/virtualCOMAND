@@ -1,5 +1,7 @@
 #include "TouchpadInput.h"
 
+#include "HandPoseXr.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -18,6 +20,7 @@ void TouchpadInput::Reset() {
     multiGesture = false;
     multiSwipeDone = false;
     multiFingerMask = 0;
+    handPose.Reset();
     touchStart = 0;
 }
 
@@ -33,6 +36,7 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         Reset();
         return;
     }
+    const HandPose::Shape shape = ClassifyHand(handPose, hand);
     const OVR::Matrix4f inversePose = OVR::Matrix4f(pose).Inverted();
     constexpr XrHandJointEXT fingers[] = {
         XR_HAND_JOINT_INDEX_TIP_EXT, XR_HAND_JOINT_MIDDLE_TIP_EXT,
@@ -53,22 +57,26 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         }
     }
     const int touchingCount = __builtin_popcount(touchingMask);
-    if (touchingCount >= 2 || multiGesture) {
+    // Swipe needs exactly index + middle extended (thumb tucked) and both
+    // tips on the surface; slide/turn/tap need only the index extended.
+    constexpr unsigned swipeMask = 0b11;
+    if (multiGesture ||
+        (shape == HandPose::Shape::IndexMiddle && (touchingMask & swipeMask) == swipeMask)) {
         contact = false;
         tapEligible = false;
         moved = false;
         if (!multiGesture) {
             multiGesture = true;
             multiSwipeDone = false;
-            multiFingerMask = touchingMask;
+            multiFingerMask = swipeMask;
             multiStartX = multiStartZ = 0.0f;
             for (unsigned i = 0; i < 4; ++i) if (multiFingerMask & (1u << i)) {
                 multiStartX += fingerX[i];
                 multiStartZ += fingerZ[i];
             }
-            multiStartX /= touchingCount;
-            multiStartZ /= touchingCount;
-        } else if (!multiSwipeDone &&
+            multiStartX /= 2.0f;
+            multiStartZ /= 2.0f;
+        } else if (!multiSwipeDone && shape == HandPose::Shape::IndexMiddle &&
                    (touchingMask & multiFingerMask) == multiFingerMask) {
             float centerX = 0.0f, centerZ = 0.0f;
             for (unsigned i = 0; i < 4; ++i) if (multiFingerMask & (1u << i)) {
@@ -95,6 +103,13 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
             multiFingerMask = 0;
             armed = true;
         }
+        return;
+    }
+    if (shape != HandPose::Shape::IndexOnly) {
+        contact = false;
+        tapEligible = false;
+        moved = false;
+        touchStart = 0;
         return;
     }
     constexpr XrHandJointEXT tip = XR_HAND_JOINT_INDEX_TIP_EXT;

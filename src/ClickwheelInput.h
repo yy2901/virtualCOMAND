@@ -4,6 +4,7 @@
 #include <jni.h>
 #endif
 #include "XrPassthrough.h"
+#include "HandPose.h"
 #include "PlanarTurn.h"
 
 struct ClickwheelInput {
@@ -19,6 +20,7 @@ struct ClickwheelInput {
                 XrTime time, float radius);
 
 private:
+    HandPose::Classifier handPose;
     PlanarTurn turn;
     bool scrolled = false;
     bool armed = false;

@@ -4,6 +4,7 @@
 #include <jni.h>
 #endif
 #include "XrPassthrough.h"
+#include "HandPose.h"
 
 struct TouchpadInput {
     bool contact = false;
@@ -19,6 +20,7 @@ struct TouchpadInput {
                 XrTime time, float halfExtent);
 
 private:
+    HandPose::Classifier handPose;
     bool moved = false;
     bool armed = false;
     bool tapEligible = false;

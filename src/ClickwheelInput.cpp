@@ -1,5 +1,7 @@
 #include "ClickwheelInput.h"
 
+#include "HandPoseXr.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -15,6 +17,7 @@ void ClickwheelInput::Reset() {
     multiGesture = false;
     multiSwipeDone = false;
     multiFingerMask = 0;
+    handPose.Reset();
     scrolled = false;
     armed = true;
     tapEligible = false;
@@ -31,6 +34,7 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         Reset();
         return;
     }
+    const HandPose::Shape shape = ClassifyHand(handPose, hand);
     const OVR::Matrix4f inversePose = OVR::Matrix4f(pose).Inverted();
     // Keep the same fingertips throughout a swipe so entering/leaving fingers
     // cannot jump the centroid and create a false direction.
@@ -52,7 +56,11 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         }
     }
     const int touchingCount = __builtin_popcount(touchingMask);
-    if (touchingCount >= 2 || multiGesture) {
+    // Swipe needs exactly index + middle extended (thumb tucked) and both
+    // tips on the surface; slide/turn/tap need only the index extended.
+    constexpr unsigned swipeMask = 0b11;
+    if (multiGesture ||
+        (shape == HandPose::Shape::IndexMiddle && (touchingMask & swipeMask) == swipeMask)) {
         contact = false;
         tapEligible = false;
         scrolled = false;
@@ -60,15 +68,15 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         if (!multiGesture) {
             multiGesture = true;
             multiSwipeDone = false;
-            multiFingerMask = touchingMask;
+            multiFingerMask = swipeMask;
             multiStartX = multiStartZ = 0.0f;
             for (unsigned i = 0; i < 4; ++i) if (multiFingerMask & (1u << i)) {
                 multiStartX += fingerX[i];
                 multiStartZ += fingerZ[i];
             }
-            multiStartX /= touchingCount;
-            multiStartZ /= touchingCount;
-        } else if (!multiSwipeDone &&
+            multiStartX /= 2.0f;
+            multiStartZ /= 2.0f;
+        } else if (!multiSwipeDone && shape == HandPose::Shape::IndexMiddle &&
                    (touchingMask & multiFingerMask) == multiFingerMask) {
             float centerX = 0.0f, centerZ = 0.0f;
             for (unsigned i = 0; i < 4; ++i) if (multiFingerMask & (1u << i)) {
@@ -96,6 +104,14 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
             multiFingerMask = 0;
             armed = true;
         }
+        return;
+    }
+    if (shape != HandPose::Shape::IndexOnly) {
+        contact = false;
+        tapEligible = false;
+        scrolled = false;
+        touchStart = 0;
+        turn.Reset();
         return;
     }
     constexpr XrHandJointEXT tip = XR_HAND_JOINT_INDEX_TIP_EXT;
