@@ -1908,7 +1908,21 @@ int main() {
         if (mode == SurfaceMode::MetaDpad && !menuOpen && supportsMicrogestures) {
             const Microgesture gesture = AppInput_microgesture();
             const int col = uiFocus % 5, row = uiFocus / 5;
-            if (activePanelTab == 0 && musicKitConfigured && gesture != Microgesture::None) {
+            if (activePanelTab == 1 && gesture != Microgesture::None) {
+#if defined(XR_USE_PLATFORM_ANDROID)
+                // Web: directions pick the nearest element (or tab pill); tap activates it.
+                const int dx = gesture == Microgesture::Left ? -1 :
+                    gesture == Microgesture::Right ? 1 : 0;
+                const int dy = gesture == Microgesture::Forward ? -1 :
+                    gesture == Microgesture::Backward ? 1 : 0;
+                if (navigateAppleMusic) Env->CallVoidMethod(androidApp->activity->clazz,
+                    navigateAppleMusic, gesture == Microgesture::Tap ? 2 : 1, dx, dy);
+                if (gesture == Microgesture::Tap) ++uiClicks; else musicFocusChanged = true;
+#endif
+                lastMicrogesture = gesture == Microgesture::Tap ? "TAP" :
+                    gesture == Microgesture::Left ? "LEFT" : gesture == Microgesture::Right ? "RIGHT" :
+                    gesture == Microgesture::Forward ? "UP" : "DOWN";
+            } else if (activePanelTab == 0 && musicKitConfigured && gesture != Microgesture::None) {
 #if defined(XR_USE_PLATFORM_ANDROID)
                 // MusicKit Library: directions move focus (transport buttons in Now Playing).
                 const int dx = gesture == Microgesture::Left ? -1 :
@@ -2292,6 +2306,8 @@ int main() {
                 ui.Translation + ui.Rotation.Rotate(OVR::Vector3f(0.0f, kWebOffsetY, 0.004f));
             XrCompositionLayerQuad webLayer = {XR_TYPE_COMPOSITION_LAYER_QUAD};
             webLayer.space = app.LocalSpace;
+            // The page's rounded corners are transparent (premultiplied) pixels.
+            webLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
             webLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
             webLayer.subImage.swapchain = webSwapchain;
             webLayer.subImage.imageRect.extent = {kWebWidth, kWebHeight};

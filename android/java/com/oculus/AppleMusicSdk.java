@@ -194,11 +194,12 @@ final class AppleMusicSdk {
     private static final int SWIPE = 0, CONTINUOUS = 1, META = 2;
 
     /**
-     * Four focus regions: TABS (Library / Web), SIDEBAR (sections), CENTER (Back and the
-     * cover flow) and NOW (Now Playing).
+     * Four focus regions: TABS (Library / Web pills, top centre), CENTER (Back and the
+     * full-width cover flow), and along the bottom SIDEBAR (sections, left) beside NOW
+     * (Now Playing).
      * kind 3: Pad/Wheel multi-finger swipe jumps between regions (horizontal skips in NOW).
      * kind 1: Pad single-finger movement, continuous D-pad inside and across regions.
-     * kind 0: Wheel dial, linear previous/next: tabs, sections, Back, covers, Now Playing.
+     * kind 0: Wheel dial, linear previous/next: tabs, Back, covers, sections, Now Playing.
      * kind 4: META D-pad; in NOW, left/right choose a transport button (never seeks).
      * kind 2: Dial/Wheel/Pad select; the first tap in NOW only unlocks seek/skip/play.
      * kind 5: META select, acting immediately in NOW.
@@ -261,18 +262,18 @@ final class AppleMusicSdk {
                 else return;
                 break;
             case SIDEBAR:
-                if (dx > 0) focusRegion(CENTER);
-                else if (dy < 0) focusRegion(TABS);
-                else if (dy > 0) focusRegion(NOW);
+                if (dx > 0) focusRegion(NOW);
+                else if (dy < 0) focusRegion(CENTER);
                 else return;
                 break;
             case NOW:
-                if (dx != 0) { if (nowEngaged) skip(dx); return; }
-                if (dy < 0) focusRegion(CENTER); else return;
+                if (dx != 0 && nowEngaged) { skip(dx); return; }
+                if (dx < 0) focusRegion(SIDEBAR);
+                else if (dy < 0) focusRegion(CENTER);
+                else return;
                 break;
             default:
-                if (dx < 0) focusRegion(SIDEBAR);
-                else if (dy < 0) up();
+                if (dy < 0) up();
                 else if (dy > 0) { if (backFocus) backFocus = false; else focusRegion(NOW); }
                 else return;
         }
@@ -289,26 +290,31 @@ final class AppleMusicSdk {
                 else return;
                 break;
             case SIDEBAR:
-                if (dy < 0 && sidebarFocus == 0) focusRegion(TABS);
-                else if (dy > 0 && sidebarFocus == SECTIONS.length - 1) focusRegion(NOW);
+                if (dy < 0 && sidebarFocus == 0) focusRegion(CENTER);
+                else if (dy > 0 && sidebarFocus == SECTIONS.length - 1) return;
                 else if (dy != 0) sidebarFocus += dy > 0 ? 1 : -1;
-                else if (dx > 0) { openSection(sidebarFocus); return; }
+                else if (dx > 0) focusRegion(NOW);
                 else return;
                 break;
             case NOW:
                 if (dy < 0) focusRegion(CENTER);
                 else if (dx == 0) return;
                 else if (mode == META) {
-                    buttonFocus = true; nowButton = Math.max(0, Math.min(2, nowButton + dx));
-                } else { if (nowEngaged) seek(dx * 4000L); return; }
+                    // Left past the previous-track button reaches the sections beside it.
+                    if (dx < 0 && buttonFocus && nowButton == 0) focusRegion(SIDEBAR);
+                    else { buttonFocus = true; nowButton = Math.max(0, Math.min(2, nowButton + dx)); }
+                } else if (nowEngaged) { seek(dx * 4000L); return; }
+                else if (dx < 0) focusRegion(SIDEBAR);
+                else return;
                 break;
             default:
                 if (backFocus) {
-                    if (dy > 0) backFocus = false;
+                    if (dy > 0 || dx > 0) backFocus = false;
                     else if (dy < 0) focusRegion(TABS);
-                    else if (dx < 0) focusRegion(SIDEBAR);
                     else return;
-                } else if (dx < 0 && focus == 0) focusRegion(SIDEBAR);
+                } else if (dx < 0 && focus == 0) {
+                    if (level > 0) backFocus = true; else return;
+                }
                 else if (dx != 0) moveFocus(dx);
                 else if (dy < 0) up();
                 else if (dy > 0) focusRegion(NOW);
@@ -322,28 +328,33 @@ final class AppleMusicSdk {
         buttonFocus = false; nowButton = 1;
         if (region == NOW) {
             if (nowEngaged && player != null) seek(steps * 4000L);
-            else if (steps < 0) { focusRegion(CENTER); ++version; }
+            else if (steps < 0) {
+                focusRegion(SIDEBAR); sidebarFocus = SECTIONS.length - 1; ++version;
+            }
             return;
         }
         int direction = steps > 0 ? 1 : -1;
         for (int i = 0; i < Math.abs(steps); ++i) {
             if (region == TABS) {
-                if (direction > 0 && tabFocus == LAST_TAB) focusRegion(SIDEBAR);
-                else tabFocus = Math.max(0, Math.min(LAST_TAB, tabFocus + direction));
-                if (region == SIDEBAR) sidebarFocus = 0;
-            } else if (region == SIDEBAR) {
-                if (direction < 0 && sidebarFocus == 0) { focusRegion(TABS); tabFocus = LAST_TAB; }
-                else if (direction > 0 && sidebarFocus == SECTIONS.length - 1) {
+                if (direction > 0 && tabFocus == LAST_TAB) {
                     focusRegion(CENTER); backFocus = level > 0; focus = 0;
+                } else tabFocus = Math.max(0, Math.min(LAST_TAB, tabFocus + direction));
+            } else if (region == SIDEBAR) {
+                if (direction < 0 && sidebarFocus == 0) {
+                    focusRegion(CENTER);
+                    focus = Math.max(0, items.size() - 1);
+                    backFocus = items.isEmpty() && level > 0;
+                } else if (direction > 0 && sidebarFocus == SECTIONS.length - 1) {
+                    focusRegion(NOW); break;
                 } else sidebarFocus += direction;
             } else if (backFocus) {
                 if (direction > 0) backFocus = false;
-                else { focusRegion(SIDEBAR); sidebarFocus = SECTIONS.length - 1; }
+                else { focusRegion(TABS); tabFocus = LAST_TAB; }
             } else if (direction < 0 && focus == 0) {
                 if (level > 0) backFocus = true;
-                else { focusRegion(SIDEBAR); sidebarFocus = SECTIONS.length - 1; }
+                else { focusRegion(TABS); tabFocus = LAST_TAB; }
             } else if (direction > 0 && focus >= items.size() - 1) {
-                focusRegion(NOW); break;
+                focusRegion(SIDEBAR); sidebarFocus = 0;
             } else moveFocus(direction);
         }
         ++version;

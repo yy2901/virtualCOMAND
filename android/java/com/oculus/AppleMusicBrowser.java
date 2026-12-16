@@ -18,13 +18,14 @@ import org.json.JSONArray;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Web tab (apple.com) WebView composed by Android into a GPU SurfaceTexture. */
+/** Web tab (Google Labs Flow TV) WebView composed by Android into a GPU SurfaceTexture. */
 final class AppleMusicBrowser {
     // Fills the panel below the tab bar at roughly the headset's native pixel density.
     // Must match kWebWidth/kWebHeight in XrPassthrough.cpp. DPI keeps a 1024px CSS layout.
     static final int WIDTH = 1920, HEIGHT = 1056, CSS_WIDTH = 1024;
     private static final float[] IDENTITY = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
-    private static final String URL = "https://www.apple.com/";
+    private static final String URL = "https://labs.google/flow/tv/channels";
+    private static final String HOST = "labs.google";
     private static final String PREFS = "apple_music_browser";
     private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -42,7 +43,7 @@ final class AppleMusicBrowser {
     // True when the surface belongs to an OpenXR compositor layer instead of a GL texture.
     private volatile boolean layerSurface;
     private volatile boolean contentVisible;
-    private volatile String status = "Opening apple.com";
+    private volatile String status = "Opening Flow TV";
 
     AppleMusicBrowser(Activity activity) { this.activity = activity; }
 
@@ -157,7 +158,7 @@ final class AppleMusicBrowser {
                 CookieManager.getInstance().flush();
                 android.net.Uri page = android.net.Uri.parse(url);
                 if ("https".equals(page.getScheme()) &&
-                    "www.apple.com".equals(page.getHost())) {
+                    HOST.equals(page.getHost())) {
                     activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
                         .putString("last_page",
                             page.buildUpon().clearQuery().fragment(null).build().toString())
@@ -175,7 +176,25 @@ final class AppleMusicBrowser {
         });
         web.setWebChromeClient(new WebChromeClient());
         try {
-            presentation.setContentView(web);
+            // Same corner radius as the Library panel; the corners stay transparent.
+            final float radius = MusicPanelRenderer.CORNER * WIDTH / (MusicPanelRenderer.WIDTH / 2f);
+            android.widget.FrameLayout frame = new android.widget.FrameLayout(presentation.getContext());
+            frame.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+                }
+            });
+            frame.setClipToOutline(true);
+            frame.addView(web, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+            android.view.Window window = presentation.getWindow();
+            if (window != null) {
+                window.setFormat(android.graphics.PixelFormat.TRANSLUCENT);
+                window.setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+            }
+            presentation.setContentView(frame);
             presentation.show();
         } catch (RuntimeException error) {
             android.util.Log.e("VirtualCOMAND", "WebView presentation failed", error);
@@ -194,6 +213,13 @@ final class AppleMusicBrowser {
     void navigate(int kind, int dx, int dy) {
         ui.post(() -> {
             if (web == null) return;
+            // Tab pill rects in CSS pixels relative to the page, which starts at MAIN_TOP.
+            float css = (float) CSS_WIDTH / (MusicPanelRenderer.WIDTH / 2f);
+            String tabs = String.format(java.util.Locale.US,
+                "{x:j===0?%.1f:%.1f,y:%.1f,width:%.1f,height:%.1f}",
+                MusicPanelRenderer.TAB_X[0] * css, MusicPanelRenderer.TAB_X[1] * css,
+                (MusicPanelRenderer.TAB_Y - MusicPanelRenderer.MAIN_TOP) * css,
+                MusicPanelRenderer.TAB_W * css, MusicPanelRenderer.TAB_H * css);
             // DOM is queried each time so dynamic pages can replace their content.
             String script = "(function(){"
                 + "let all=[];function scan(root){for(let e of root.querySelectorAll('a[href],button,input,select,textarea,[tabindex],[role=button]')){"
@@ -201,7 +227,8 @@ final class AppleMusicBrowser {
                 + "if(r.width>3&&r.height>3&&s.visibility!=='hidden'&&s.display!=='none'&&e.tabIndex!==-1)all.push(e);"
                 + "if(e.shadowRoot)scan(e.shadowRoot);}}scan(document);all=all.slice(0,250);"
                 + "let n=all.length+2,i=Math.max(0,Math.min(n-1,window.__comandFocusIndex??1));"
-                + "function rect(j){if(j<2)return {x:j===0?26:185,y:-42,width:140,height:32};return all[j-2].getBoundingClientRect();}"
+                + "function rect(j){if(j<2)return " + tabs + ";"
+                + "return all[j-2].getBoundingClientRect();}"
                 + "let kind=" + kind + ",dx=" + dx + ",dy=" + dy + ";"
                 + "if(kind===0)i=Math.max(0,Math.min(n-1,i+dx));"
                 + "if(kind===1){let a=rect(i),ax=a.x+a.width/2,ay=a.y+a.height/2,best=-1,score=1e12;"

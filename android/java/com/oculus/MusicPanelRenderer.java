@@ -14,6 +14,8 @@ import android.graphics.Typeface;
 /** Monochrome glass UI drawn into the OpenXR panel texture. */
 final class MusicPanelRenderer {
     static final int WIDTH = 1280, HEIGHT = 800;
+    // Built-in offline demo library (MusicLibrary), kept but not shown without MusicKit.
+    private static final boolean SHOW_DEMO_LIBRARY = false;
     private Bitmap bitmap; // CPU fallback only, until the GPU surface exists.
     private Canvas canvas;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -118,6 +120,162 @@ final class MusicPanelRenderer {
         if (active) box(x+4, y+4, w-8, Math.max(3, h*0.16f), r-3, 0x24ffffff);
     }
 
+    private boolean flatCap; // Square lower edge for the next crystal()'s specular cap.
+
+    private static int argb(int alpha, int rgb) { return (alpha<<24)|(rgb&0xffffff); }
+
+    /**
+     * Crystal button: a dark body with a gradient specular cap that follows the rounded
+     * outline at the top, a soft glow rising from the bottom for volume, and a light rim.
+     * {@code focused} brightens the body and adds the focus halo.
+     */
+    private void crystal(float x, float y, float w, float h, float r, int tint, boolean focused) {
+        crystal(x,y,w,h,r,tint,focused,false);
+    }
+
+    // Soft light pooled at the bottom of a rounded area, fading upwards and sideways.
+    private void bottomGlow(float x, float y, float w, float h, float r, float reach, int color) {
+        Path outline=new Path();
+        outline.addRoundRect(new RectF(x,y,x+w,y+h),r,r,Path.Direction.CW);
+        canvas.save(); canvas.clipPath(outline);
+        android.graphics.RadialGradient light=new android.graphics.RadialGradient(0,0,1,
+            new int[]{color,argb(Color.alpha(color)*2/5,color),0},new float[]{0,0.5f,1},
+            Shader.TileMode.CLAMP);
+        android.graphics.Matrix m=new android.graphics.Matrix();
+        m.setScale(w*0.62f,reach); m.postTranslate(x+w/2,y+h);
+        light.setLocalMatrix(m);
+        paint.setStyle(Paint.Style.FILL); paint.setShader(light);
+        canvas.drawRect(x,y+h-reach,x+w,y+h,paint);
+        paint.setShader(null);
+        canvas.restore();
+    }
+
+    // Recessed fill: shadow falling from the top edge, light caught by the lower edge.
+    private void pressedFill(float x, float y, float w, float h) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(new LinearGradient(0,y,0,y+h,
+            new int[]{0xd0000000,0x70000000,0x50000000},new float[]{0,0.35f,1},
+            Shader.TileMode.CLAMP));
+        canvas.drawRect(x,y,x+w,y+h,paint);
+        paint.setShader(new LinearGradient(0,y+h*0.55f,0,y+h,0x00ffffff,0x14ffffff,
+            Shader.TileMode.CLAMP));
+        canvas.drawRect(x,y+h*0.55f,x+w,y+h,paint);
+        paint.setShader(null);
+    }
+
+    private void crystal(float x, float y, float w, float h, float r, int tint, boolean focused,
+                         boolean pressed) {
+        if (pressed) { pressedCrystal(x,y,w,h,r,focused); return; }
+        RectF area=new RectF(x,y,x+w,y+h);
+        Path outline=new Path(); outline.addRoundRect(area,r,r,Path.Direction.CW);
+        paint.setStyle(Paint.Style.FILL);
+        if (focused) {
+            paint.setShader(null); paint.setColor(0xff000000);
+            paint.setShadowLayer(8+glow*8,0,0,0xb0a9dfff);
+            canvas.drawPath(outline,paint);
+            paint.clearShadowLayer();
+        }
+        int top=focused?0xff3a4757:0xff222a34, bottom=focused?0xff121821:0xff0b0f14;
+        if (tint!=0) { top=blend(top,tint,0.35f); bottom=blend(bottom,tint,0.2f); }
+        paint.setShader(new LinearGradient(x,y,x,y+h,top,bottom,Shader.TileMode.CLAMP));
+        canvas.drawPath(outline,paint);
+        canvas.save(); canvas.clipPath(outline);
+        // Bottom glow: an ellipse of light under the lower edge, fading upwards.
+        float glowH=h*0.55f;
+        android.graphics.RadialGradient bottomGlow=new android.graphics.RadialGradient(
+            0,0,1,new int[]{focused?0x55bfe6ff:0x38c8dcf0,focused?0x1cbfe6ff:0x12c8dcf0,0},
+            new float[]{0,0.55f,1},Shader.TileMode.CLAMP);
+        android.graphics.Matrix glowMatrix=new android.graphics.Matrix();
+        glowMatrix.setScale(w*0.62f,glowH); glowMatrix.postTranslate(x+w/2,y+h);
+        bottomGlow.setLocalMatrix(glowMatrix);
+        paint.setShader(bottomGlow);
+        canvas.drawRect(x,y+h-glowH,x+w,y+h,paint);
+        // Specular cap hugging the rim: top corners follow the button's radius; the bottom
+        // corners are 50%-wide ellipses (like CSS border-radius %), so the lower edge is one
+        // continuous arc. Left/right sides keep top + bottom radii within the cap height.
+        float inset=1.0f, rr=Math.max(0,r-inset), capW=w-2*inset;
+        float capH=Math.min(h-2*inset,Math.max(h*0.48f,rr+h*0.22f));
+        float lowerY=flatCap?0:Math.max(1,capH-rr), lowerX=flatCap?0:capW/2;
+        Path cap=new Path();
+        cap.addRoundRect(new RectF(x+inset,y+inset,x+w-inset,y+inset+capH),
+            new float[]{rr,rr,rr,rr,lowerX,lowerY,lowerX,lowerY},Path.Direction.CW);
+        paint.setShader(new LinearGradient(0,y+inset,0,y+inset+capH,
+            new int[]{focused?0x9cffffff:0x70ffffff,focused?0x2effffff:0x1effffff,0x00ffffff},
+            new float[]{0,0.45f,1},Shader.TileMode.CLAMP));
+        canvas.drawPath(cap,paint);
+        canvas.restore();
+        // Rim: bright at the top, fading towards the bottom.
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(focused?1.6f:0.9f);
+        paint.setShader(new LinearGradient(0,y,0,y+h,
+            focused?0xf0f2faff:0x80ffffff,focused?0x80a9dfff:0x20ffffff,Shader.TileMode.CLAMP));
+        RectF rim=new RectF(x+0.5f,y+0.5f,x+w-0.5f,y+h-0.5f);
+        canvas.drawRoundRect(rim,r-0.5f,r-0.5f,paint);
+        paint.setShader(null); paint.setStyle(Paint.Style.FILL);
+    }
+
+    // The current tab or section looks pushed into the panel: no specular cap, a top
+    // inner shadow, and a rim that is dark above and lit below.
+    private void pressedCrystal(float x, float y, float w, float h, float r, boolean focused) {
+        Path outline=new Path();
+        outline.addRoundRect(new RectF(x,y,x+w,y+h),r,r,Path.Direction.CW);
+        paint.setStyle(Paint.Style.FILL);
+        if (focused) {
+            paint.setShader(null); paint.setColor(0xff000000);
+            paint.setShadowLayer(8+glow*8,0,0,0xb0a9dfff);
+            canvas.drawPath(outline,paint);
+            paint.clearShadowLayer();
+        }
+        paint.setShader(new LinearGradient(0,y,0,y+h,
+            focused?0xff0b1017:0xff040507,focused?0xff222c38:0xff141a21,Shader.TileMode.CLAMP));
+        canvas.drawPath(outline,paint);
+        canvas.save(); canvas.clipPath(outline);
+        pressedFill(x,y,w,h);
+        canvas.restore();
+        bottomGlow(x,y,w,h,r,h*0.5f,focused?0x30bfe6ff:0x1cc8dcf0);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(focused?1.6f:0.9f);
+        paint.setShader(new LinearGradient(0,y,0,y+h,
+            focused?0xf0f2faff:0xa0000000,focused?0x80a9dfff:0x50ffffff,Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(new RectF(x+0.5f,y+0.5f,x+w-0.5f,y+h-0.5f),r-0.5f,r-0.5f,paint);
+        paint.setShader(null); paint.setStyle(Paint.Style.FILL);
+    }
+
+    private static int blend(int a, int b, float t) {
+        return Color.argb(255,
+            (int)(Color.red(a)+(Color.red(b)-Color.red(a))*t),
+            (int)(Color.green(a)+(Color.green(b)-Color.green(a))*t),
+            (int)(Color.blue(a)+(Color.blue(b)-Color.blue(a))*t));
+    }
+
+    // Focus treatment shared by every button: an outward glow (as behind Back and the
+    // transport buttons) and a rim that runs from bright white at the top to blue below.
+    private void focusHalo(Path shape, float y, float h) {
+        canvas.save();
+        canvas.clipOutPath(shape);
+        paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(0xff000000);
+        paint.setShadowLayer(8+glow*8,0,0,0xb0a9dfff);
+        canvas.drawPath(shape,paint);
+        paint.clearShadowLayer();
+        canvas.restore();
+        focusRim(shape,y,h);
+    }
+
+    private void focusRim(Path shape, float y, float h) {
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.6f);
+        paint.setShader(new LinearGradient(0,y,0,y+h,0xf0f2faff,0x80a9dfff,Shader.TileMode.CLAMP));
+        canvas.drawPath(shape,paint);
+        paint.setShader(null); paint.setStyle(Paint.Style.FILL);
+    }
+
+    private void outlineFocus(float x, float y, float w, float h, float r) {
+        paint.setShader(null); paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.6f); paint.setColor(0xffeaf7ff);
+        paint.setShadowLayer(8+glow*8,0,0,0xb0a9dfff);
+        canvas.drawRoundRect(new RectF(x,y,x+w,y+h),r,r,paint);
+        paint.clearShadowLayer(); paint.setStyle(Paint.Style.FILL);
+    }
+
     private void text(String value, float x, float y, float size,
                       int color, boolean heavy, float maxWidth) {
         paint.setShader(null); paint.setStyle(Paint.Style.FILL);
@@ -151,7 +309,8 @@ final class MusicPanelRenderer {
         paint.setStyle(Paint.Style.FILL);
     }
 
-    private static final float FLOW_CENTER = 396, FLOW_TOP = 100, FLOW_SIZE = 148;
+    private static final float FLOW_TOP = 102, FLOW_SIZE = 148;
+    private float flowCenter = 396; // Legacy demo flow sits right of its sidebar.
 
     /**
      * Cover-flow transform for a cover at {@code offset} from the focus: side covers turn
@@ -160,7 +319,7 @@ final class MusicPanelRenderer {
      */
     private void perspective(float offset) {
         float clamped=Math.max(-1,Math.min(1,offset)), distance=Math.abs(offset);
-        float x=FLOW_CENTER+(distance<=1 ? offset*96 :
+        float x=flowCenter+(distance<=1 ? offset*96 :
             Math.signum(offset)*(96+(distance-1)*44));
         float pivotY=FLOW_TOP+FLOW_SIZE/2;
         camera.save();
@@ -227,6 +386,7 @@ final class MusicPanelRenderer {
             text("‹ Artists",184,79,12,Color.WHITE,focus==0,78);
             text(heading,282,82,20,Color.WHITE,true,320);
         } else text(heading,175,82,21,Color.WHITE,true,350);
+        flowCenter=396;
         canvas.save(); canvas.clipRect(166,94,631,258);
         int count=section==2?(artist==0?6:artist==1?2:1):9;
         int coverFocus=focus-(section==2?1:0);
@@ -298,45 +458,107 @@ final class MusicPanelRenderer {
         text(playing?"Ⅱ":"▶",555,352,23,Color.WHITE,true,40);
     }
 
+    // Pills above, full-width cover flow, then sections beside Now Playing along the bottom.
+    // PAD: panel edge to content, GAP: between blocks, INSET: inside a block.
+    private static final float PAD = 16, GAP = 10, INSET = 12;
+    private static final float MAIN_L = PAD, MAIN_R = 640 - PAD, MAIN_C = 320;
+    private static final float BOTTOM_H = 88, BOTTOM_Y = 400 - PAD - BOTTOM_H;
+    private static final float SECTION_W = 128, SECTION_H = 26;
+    private static final float NOW_X = MAIN_L + SECTION_W + GAP, NOW_W = MAIN_R - NOW_X;
+
+    private void centered(String value, float y, float size, int color, boolean heavy,
+                          float maxWidth) {
+        paint.setTextAlign(Paint.Align.CENTER);
+        text(value, MAIN_C, y, size, color, heavy, maxWidth);
+        paint.setTextAlign(Paint.Align.LEFT);
+    }
+
     private void musicKitPanel() {
-        box(12,53,140,235,16,0xff10161e);
         int region=musicKit.region();
         int sideFocus=region==AppleMusicSdk.SIDEBAR?musicKit.sidebarFocus():-1;
         boolean contentFocus=region==AppleMusicSdk.CENTER;
-        for (int i=0; i<AppleMusicSdk.SECTIONS.length; ++i) {
-            int y=66+i*53;
-            if (sideFocus==i) glass(20,y,124,43,10,true);
-            else box(20,y,124,43,10,musicKit.section()==i?0xff2b3a4a:0xff192430);
-            text(AppleMusicSdk.SECTIONS[i],28,y+28,13,Color.WHITE,
-                musicKit.section()==i||sideFocus==i,110);
+        // One crystal container for the sections; rows inside are flat.
+        flatCap=true;
+        crystal(MAIN_L,BOTTOM_Y,SECTION_W,BOTTOM_H,16,0,false);
+        flatCap=false;
+        int rows=AppleMusicSdk.SECTIONS.length;
+        float rowH=BOTTOM_H/rows;
+        Path container=new Path();
+        // Inside the frame's rim, so row fills never cover its lit border.
+        float rim=1.6f;
+        container.addRoundRect(new RectF(MAIN_L+rim,BOTTOM_Y+rim,
+            MAIN_L+SECTION_W-rim,BOTTOM_Y+BOTTOM_H-rim),16-rim,16-rim,Path.Direction.CW);
+        canvas.save(); canvas.clipPath(container);
+        {
+            // The current row replaces the frame's cap and glow with its own opaque recess,
+            // so the frame's lighting does not stack on top of the pressed look.
+            float py=BOTTOM_Y+musicKit.section()*rowH;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0,py,0,py+rowH,0xff030406,0xff12171e,
+                Shader.TileMode.CLAMP));
+            canvas.drawRect(MAIN_L,py,MAIN_L+SECTION_W,py+rowH,paint);
+            paint.setShader(null);
+            pressedFill(MAIN_L,py,SECTION_W,rowH);
+            box(MAIN_L,py,SECTION_W,1.2f,0,0xc0000000);
         }
-        box(164,53,464,235,17,0xff111922);
+        // Edge-to-edge focus fill for the whole row, clipped to the container corners.
+        if (sideFocus>=0) {
+            float fy=BOTTOM_Y+sideFocus*rowH;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0,fy,0,fy+rowH,
+                new int[]{0x46ffffff,0x1cbfe6ff,0x30bfe6ff},new float[]{0,0.6f,1},
+                Shader.TileMode.CLAMP));
+            canvas.drawRect(MAIN_L,fy,MAIN_L+SECTION_W,fy+rowH,paint);
+            paint.setShader(null);
+        }
+        // Edge-to-edge engraved dividers: a dark groove over a faint light edge.
+        for (int i=1; i<rows; ++i) {
+            float dy=BOTTOM_Y+i*rowH;
+            box(MAIN_L,dy-1,SECTION_W,1,0,0xc0000000);
+            box(MAIN_L,dy,SECTION_W,1,0,0x22ffffff);
+        }
+        canvas.restore();
+        if (sideFocus>=0) {
+            // Focus halo around the focused row only, following its shape: the first and
+            // last rows take the frame's outer corners, the middle row is square.
+            float fy=BOTTOM_Y+sideFocus*rowH, top=sideFocus==0?16:0, bottom=sideFocus==rows-1?16:0;
+            Path row=new Path();
+            row.addRoundRect(new RectF(MAIN_L+0.8f,fy+0.8f,MAIN_L+SECTION_W-0.8f,fy+rowH-0.8f),
+                new float[]{top,top,top,top,bottom,bottom,bottom,bottom},Path.Direction.CW);
+            focusHalo(row,fy,rowH);
+        }
+        for (int i=0; i<rows; ++i) {
+            float y=BOTTOM_Y+i*rowH;
+            boolean selected=musicKit.section()==i;
+            text(AppleMusicSdk.SECTIONS[i],MAIN_L+INSET+4,y+rowH/2+4.5f,12,
+                selected||sideFocus==i?Color.WHITE:gray(170),selected||sideFocus==i,SECTION_W-30);
+        }
         if (!musicKit.connected()) {
-            text(musicKit.status(),190,127,17,Color.WHITE,true,410);
-            glass(206,158,366,65,14,true);
-            text("CONNECT APPLE MUSIC",230,198,20,Color.WHITE,true,330);
+            centered(musicKit.status(),127,17,Color.WHITE,true,560);
+            crystal(MAIN_C-183,158,366,65,20,0,true);
+            centered("CONNECT APPLE MUSIC",198,20,Color.WHITE,true,330);
         } else {
             java.util.List<AppleMusicSdk.Item> entries=musicKit.items();
             int focus=musicKit.focus(), level=musicKit.level();
             {
                 boolean backFocused=contentFocus && musicKit.backFocus();
-                float headingX=175;
+                float headingX=MAIN_L, top=MAIN_TOP+PAD;
                 if (level>0) {
-                    if (backFocused) glass(175,60,91,28,8,true);
-                    else box(175,60,91,28,8,0xff1a2633);
-                    text("‹ Back",188,79,12,Color.WHITE,backFocused,72);
-                    headingX=280;
+                    crystal(headingX,top,80,28,14,0,backFocused);
+                    text("‹ Back",headingX+INSET,top+19,12,Color.WHITE,backFocused,60);
+                    headingX+=80+GAP;
                 }
-                text(musicKit.heading(),headingX,82,20,Color.WHITE,true,610-headingX);
+                text(musicKit.heading(),headingX,top+21,20,Color.WHITE,true,MAIN_R-headingX);
                 if (Math.abs(focus-kitDisplayFocus)>3) kitDisplayFocus=focus;
                 kitDisplayFocus+=(focus-kitDisplayFocus)*Math.min(1,frameDt*13);
                 if (Math.abs(focus-kitDisplayFocus)>0.012f) animating=true;
                 else kitDisplayFocus=focus;
-                canvas.save(); canvas.clipRect(166,94,626,258);
-                for (int distance=3; distance>=0; --distance) {
-                    for (int i=Math.max(0,focus-4); i<Math.min(entries.size(),focus+5); ++i) {
-                        float offset=i-kitDisplayFocus, depth=Math.min(2.4f,Math.abs(offset));
-                        if (Math.round(Math.abs(offset))!=distance || depth>2.3f) continue;
+                flowCenter=MAIN_C;
+                canvas.save(); canvas.clipRect(MAIN_L,FLOW_TOP-20,MAIN_R,FLOW_TOP+FLOW_SIZE+20);
+                for (int distance=4; distance>=0; --distance) {
+                    for (int i=Math.max(0,focus-5); i<Math.min(entries.size(),focus+6); ++i) {
+                        float offset=i-kitDisplayFocus, depth=Math.min(3.4f,Math.abs(offset));
+                        if (Math.round(Math.abs(offset))!=distance || depth>3.3f) continue;
                         AppleMusicSdk.Item item=entries.get(i);
                         perspective(offset);
                         flowCover(item.cover,item.title,0,FLOW_TOP,FLOW_SIZE);
@@ -348,38 +570,43 @@ final class MusicPanelRenderer {
                 canvas.restore();
                 if (!entries.isEmpty() && focus<entries.size()) {
                     AppleMusicSdk.Item item=entries.get(focus);
-                    text(item.title,176,279,17,Color.WHITE,true,item.subtitle.isEmpty()?430:290);
+                    centered(item.title,FLOW_TOP+FLOW_SIZE+18,16,Color.WHITE,true,MAIN_R-MAIN_L);
                     if (!item.subtitle.isEmpty())
-                        text(item.subtitle,478,279,11,gray(183),false,139);
+                        centered(item.subtitle,FLOW_TOP+FLOW_SIZE+33,11,gray(183),false,MAIN_R-MAIN_L);
                 } else if (!musicKit.status().isEmpty())
-                    text(musicKit.status(),184,180,15,0xffbdcdd8,false,426);
+                    centered(musicKit.status(),180,15,0xffbdcdd8,false,560);
             }
         }
         // Locked Now Playing highlights the panel only; a tap unlocks the transport.
         boolean nowLocked=region==AppleMusicSdk.NOW && !musicKit.nowEngaged();
-        if (region==AppleMusicSdk.NOW) glass(12,302,616,86,16,true);
-        else box(12,302,616,86,16,0xff151f2b);
+        box(NOW_X,BOTTOM_Y,NOW_W,BOTTOM_H,16,0xff0d1116);
+        bottomGlow(NOW_X,BOTTOM_Y,NOW_W,BOTTOM_H,16,BOTTOM_H*0.9f,0x2ec8dcf0);
+        if (region==AppleMusicSdk.NOW) outlineFocus(NOW_X,BOTTOM_Y,NOW_W,BOTTOM_H,16);
+        float coverX=NOW_X+INSET, coverY=BOTTOM_Y+INSET, textX=coverX+64+INSET;
         android.graphics.Bitmap nowCover=musicKit.nowCover();
+        RectF coverRect=new RectF(coverX,coverY,coverX+64,coverY+64);
         if (nowCover!=null) {
             Path clip=new Path();
-            clip.addRoundRect(new RectF(24,312,90,378),8,8,Path.Direction.CW);
+            clip.addRoundRect(coverRect,8,8,Path.Direction.CW);
             canvas.save(); canvas.clipPath(clip);
             paint.setShader(null); paint.setColor(Color.WHITE);
-            canvas.drawBitmap(nowCover,null,new RectF(24,312,90,378),paint);
+            canvas.drawBitmap(nowCover,null,coverRect,paint);
             canvas.restore();
-        } else box(24,312,66,66,8,0xff324252);
+        } else box(coverX,coverY,64,64,8,0xff324252);
+        float buttonW=50, buttonH=52, buttonStep=buttonW+6;
+        float buttonsX=MAIN_R-INSET-buttonW-2*buttonStep, barW=buttonsX-GAP-textX;
+        float buttonY=BOTTOM_Y+(BOTTOM_H-buttonH)/2;
         text(nowLocked?"NOW PLAYING  \u00b7  TAP TO CONTROL":"NOW PLAYING",
-            104,328,11,0xff9db0c0,true,340);
-        text(musicKit.nowTitle(),104,358,18,Color.WHITE,true,340);
-        box(104,372,340,3,1,0xff53606c);
-        box(104,372,340*musicKit.progress()/1000f,3,1,
+            textX,coverY+11,11,0xff9db0c0,true,barW);
+        text(musicKit.nowTitle(),textX,coverY+39,18,Color.WHITE,true,barW);
+        box(textX,coverY+56,barW,3,1,0xff53606c);
+        box(textX,coverY+56,barW*musicKit.progress()/1000f,3,1,
             region==AppleMusicSdk.NOW && !nowLocked ? 0xff5ee4d2 : 0xffeaf7ff);
         for (int i=0;i<3;++i) {
-            float x=458+i*56;
-            if (region==AppleMusicSdk.NOW && !nowLocked && musicKit.nowButton()==i)
-                glass(x,317,50,55,12,true);
-            else box(x,317,50,55,12,0xff1c2834);
-            transportIcon(i,x+25,344.5f,musicKit.playing());
+            float x=buttonsX+i*buttonStep;
+            crystal(x,buttonY,buttonW,buttonH,16,0,
+                region==AppleMusicSdk.NOW && !nowLocked && musicKit.nowButton()==i);
+            transportIcon(i,x+buttonW/2,buttonY+buttonH/2,musicKit.playing());
         }
         renderedSdkVersion=musicKit.version();
     }
@@ -434,6 +661,13 @@ final class MusicPanelRenderer {
         return pixels;
     }
 
+    // Logical (640 x 400) layout. The web page fills rows MAIN_TOP..400 (kWebOffsetY in
+    // XrPassthroughGl.h); AppleMusicBrowser mirrors the pill rects for spatial navigation.
+    static final float MAIN_TOP = 48, TAB_H = 34, TAB_Y = MAIN_TOP - 10 - TAB_H;
+    static final float TAB_W = 112, TAB_GAP = 10, CORNER = 18;
+    private static final int PANEL_FILL = 0xff000000;
+    static final float[] TAB_X = {320-TAB_GAP/2-TAB_W, 320+TAB_GAP/2};
+
     private void draw(int activeTab, int tabFocus, int sidebarFocus,
                       int section, int level, int focus,
                       int artist, int activeAlbum, int selectedTrack, int playing,
@@ -461,30 +695,46 @@ final class MusicPanelRenderer {
         if (activeTab==0 && musicKit.configured())
             tabFocus=musicKit.region()==AppleMusicSdk.TABS?musicKit.tabFocus():-1;
         if (activeTab==1) tabFocus=browser.focusIndex()<2?browser.focusIndex():-1;
-        canvas.drawColor(0xff080b10);
+        // The strip above the main panel stays transparent so the tab pills float.
+        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
         canvas.save();
         canvas.scale(2f,2f);
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(0,0,640,400,
-            0xff202934,0xff080a0e,Shader.TileMode.CLAMP));
-        canvas.drawRect(0,0,640,400,paint); paint.setShader(null);
-        box(0,0,640,3,0,0xffe4edf3);
-        for (int i=0; i<2; ++i) {
-            int x=i==0?12:171, w=i==0?140:164;
-            if (tabFocus==i) glass(x,8,w,35,10,true);
-            else box(x,8,w,35,10,i==activeTab?0xff2b3846:0xff131a23);
-            boolean disabled=i==1 && !AppleMusicSdk.BROWSER_ENABLED;
-            text(i==0?"LIBRARY":"WEB",x+13,31,13,disabled?gray(95):Color.WHITE,
-                i==activeTab,w-25);
-            if (i==activeTab) box(x+10,40,w-20,2,1,0xffd8eaff);
+        box(0,MAIN_TOP,640,400-MAIN_TOP,CORNER,PANEL_FILL);
+        {
+            // Broad, soft reflection falling from the top edge of the panel.
+            Path panel=new Path();
+            panel.addRoundRect(new RectF(0,MAIN_TOP,640,400),CORNER,CORNER,Path.Direction.CW);
+            canvas.save(); canvas.clipPath(panel);
+            android.graphics.RadialGradient reflection=new android.graphics.RadialGradient(
+                0,0,1,new int[]{0x2ec8dcf0,0x12c8dcf0,0},new float[]{0,0.5f,1},
+                Shader.TileMode.CLAMP);
+            android.graphics.Matrix m=new android.graphics.Matrix();
+            m.setScale(400,190); m.postTranslate(320,MAIN_TOP);
+            reflection.setLocalMatrix(m);
+            paint.setStyle(Paint.Style.FILL); paint.setShader(reflection);
+            canvas.drawRect(0,MAIN_TOP,640,MAIN_TOP+190,paint);
+            paint.setShader(null);
+            canvas.restore();
         }
-        text("COMAND",523,32,14,gray(172),true,105);
+        for (int i=0; i<2; ++i) {
+            float x=TAB_X[i];
+            crystal(x,TAB_Y,TAB_W,TAB_H,TAB_H/2,0,tabFocus==i,i==activeTab);
+            boolean disabled=i==1 && !AppleMusicSdk.BROWSER_ENABLED;
+            paint.setTextAlign(Paint.Align.CENTER);
+            text(i==0?"MUSIC":"WEB",x+TAB_W/2,TAB_Y+22,13,
+                disabled?gray(95):i==activeTab||tabFocus==i?Color.WHITE:gray(176),
+                i==activeTab,TAB_W-24);
+            paint.setTextAlign(Paint.Align.LEFT);
+        }
         if (activeTab==1) {
             if (!browser.status().isEmpty())
                 text(browser.status(),32,220,18,Color.WHITE,true,565);
             renderedBrowserVersion=browser.version();
         } else if (musicKit.configured()) {
             musicKitPanel();
+        } else if (!SHOW_DEMO_LIBRARY) {
+            centered("Apple Music is not configured",220,17,Color.WHITE,true,560);
         } else {
             navigation(section,sidebarFocus);
             box(164,53,464,235,18,0xff111922);
@@ -505,7 +755,7 @@ final class MusicPanelRenderer {
                 paint.setStyle(Paint.Style.FILL);
             }
         }
-        if (intro<1) box(12,53,616,338,12,
+        if (intro<1) box(0,MAIN_TOP,640,400-MAIN_TOP,CORNER,
             Color.argb((int)((1-intro)*85),3,7,12));
         canvas.restore();
     }

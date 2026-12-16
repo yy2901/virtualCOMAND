@@ -1704,6 +1704,7 @@ static void UploadUiTexture(Scene& scene, bool menu) {
             }
         }
     };
+    if (!menu && !kShowDemoGrid) { scene.UiDirty = false; return; }
     if (!menu) {
         rect(0, 0, width, height, 9, 20, 30, 240);
         rect(0, 0, width, 4, 69, 222, 207, 255);
@@ -1778,7 +1779,7 @@ static void UploadUiTexture(Scene& scene, bool menu) {
 }
 
 void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
-    UploadDebugTexture(scene);
+    if (kShowDebugPanel) UploadDebugTexture(scene);
     if (!scene.PanelReady) UploadUiTexture(scene, false);
     UploadUiTexture(scene, true);
     // Update the scene matrices.
@@ -1820,6 +1821,8 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
 #else
         const bool gpuPanel = false;
 #endif
+        const bool cpuPanel = !scene.MusicPixels.empty() || kShowDemoGrid;
+        if (gpuPanel || cpuPanel) {
         auto& prg = gpuPanel ? scene.WebProgram : scene.DebugProgram;
         GL(glUseProgram(prg.Program));
         GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));
@@ -1848,6 +1851,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glBindTexture(GL_TEXTURE_2D, 0));
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));
+        }
     }
 #if defined(ANDROID)
     if (scene.WebActive && scene.WebReady && scene.WebProgram.Program != 0) {
@@ -2065,7 +2069,7 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));
     }
-    {
+    if (kShowDebugPanel) {
         auto& prg = scene.DebugProgram;
         GL(glUseProgram(prg.Program));
         GL(glBindVertexArray(scene.DebugQuad.VertexArrayObject));

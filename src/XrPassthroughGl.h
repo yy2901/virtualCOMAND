@@ -35,9 +35,14 @@
 
 // Head-locked panel: the 0.64 x 0.34 debug quad scaled by these factors, 1.2 m ahead.
 constexpr float kPanelScale = 1.25f;
-constexpr float kPanelScaleX = 1.90f * kPanelScale;
 constexpr float kPanelScaleY = 2.05f * kPanelScale;
+// Width follows the 640 x 400 panel texture aspect so the UI and web page are not stretched.
+constexpr float kPanelScaleX = kPanelScaleY * (640.0f / 400.0f) * (0.34f / 0.64f);
 constexpr float kPanelDistance = 1.2f;
+// Disabled diagnostics, kept for development: the status text panel and the
+// 15-cell input demo grid shown before the music panel has content.
+constexpr bool kShowDebugPanel = false;
+constexpr bool kShowDemoGrid = false;
 // Web page fills panel rows 48..400 of 400 (below the tab bar), full width.
 constexpr float kWebScaleY = kPanelScaleY * 352.0f / 400.0f;
 constexpr float kWebOffsetY = -(24.0f / 400.0f) * 0.34f * kPanelScaleY;
