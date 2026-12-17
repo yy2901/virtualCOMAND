@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+constexpr float kSlideStartDistance = 0.010f;
+}
+
 void ClickwheelInput::Reset() {
     tapped = false;
     scrollSteps = 0;
@@ -149,12 +153,15 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         tapEligible = armed;
         armed = false;
         touchStart = time;
+        sliding = false;
         turn.Reset();
-        turn.Update(local.x, local.z, radius);
     } else if (touching) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
-        scrollSteps = turn.Update(local.x, local.z, radius);
+        // Turning starts only after the tip leaves a small start zone, so
+        // landing drift is not counted.
+        sliding |= maxTravel >= kSlideStartDistance;
+        if (sliding) scrollSteps = turn.Update(local.x, local.z, radius);
         scrolled |= scrollSteps != 0;
         lowestY = std::min(lowestY, local.y);
         pressed |= startY - lowestY >= 0.004f;

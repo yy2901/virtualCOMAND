@@ -23,6 +23,7 @@ private:
     HandPose::Classifier handPose;
     PlanarTurn turn;
     bool scrolled = false;
+    bool sliding = false;
     bool armed = false;
     bool tapEligible = false;
     float startX = 0.0f, startZ = 0.0f;

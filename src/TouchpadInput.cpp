@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+constexpr float kSlideStartDistance = 0.010f;
+}
+
 void TouchpadInput::Reset() {
     contact = false;
     tapped = false;
@@ -147,9 +151,17 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         tapEligible = armed;
         armed = false;
         touchStart = time;
+        sliding = false;
     } else if (touching) {
         maxTravel = std::max(maxTravel,
             std::hypot(local.x - startX, local.z - startZ));
+        // The step anchor follows the tip inside a small start zone, so
+        // landing drift is not counted toward the first step.
+        if (!sliding) {
+            sliding = maxTravel >= kSlideStartDistance;
+            stepX = local.x;
+            stepZ = local.z;
+        }
         lowestY = std::min(lowestY, local.y);
         pressed |= startY - lowestY >= 0.004f;
         // A stroke changes one grid cell per 20 mm along its dominant axis.

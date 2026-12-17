@@ -22,6 +22,7 @@ struct TouchpadInput {
 private:
     HandPose::Classifier handPose;
     bool moved = false;
+    bool sliding = false;
     bool armed = false;
     bool tapEligible = false;
     float startX = 0.0f;
