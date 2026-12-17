@@ -101,6 +101,10 @@ final class AppleMusicSdk {
     private volatile boolean playing;
     private volatile boolean loginInProgress;
     private volatile int progress;
+    private static final long SEEK_SETTLE_MS = 400;
+    private static final long SEEK_END_GUARD_MS = 1500;
+    private long pendingSeekMs = -1;
+    private long lastSeekInputMs;
     private long lastPump;
 
     AppleMusicSdk(NativeActivity activity) {
@@ -570,6 +574,7 @@ final class AppleMusicSdk {
 
     // Queue the whole visible track list so previous/next have neighbours to skip to.
     private void play(Item item) {
+        pendingSeekMs = -1;
         try {
             ensurePlayer();
             ArrayList<String> ids = new ArrayList<>();
@@ -596,11 +601,13 @@ final class AppleMusicSdk {
 
     private void togglePlayback() {
         if (player == null) return;
+        if (pendingSeekMs >= 0) { commitPendingSeek(); return; }
         if (playing) player.pause(); else player.play();
         playing = !playing; ++version;
     }
 
     private void skip(int direction) {
+        pendingSeekMs = -1;
         if (player == null) return;
         if (direction > 0 && player.canSkipToNextItem()) player.skipToNextItem();
         if (direction < 0) {
@@ -611,6 +618,10 @@ final class AppleMusicSdk {
     }
 
     void pump() {
+        if (pendingSeekMs >= 0 &&
+            android.os.SystemClock.uptimeMillis() - lastSeekInputMs >= SEEK_SETTLE_MS)
+            commitPendingSeek();
+        if (pendingSeekMs >= 0) return;
         if (player == null || android.os.SystemClock.uptimeMillis()-lastPump < 250) return;
         lastPump = android.os.SystemClock.uptimeMillis();
         try {
@@ -640,12 +651,28 @@ final class AppleMusicSdk {
         }
     }
 
+    // Seek input only moves a pending target; the player seeks and resumes once
+    // input settles, so turning does not reload the stream for every step.
     private void seek(long delta) {
         if (player == null || !player.canSeek()) return;
         long duration = player.getDuration();
-        long target = Math.max(0, player.getCurrentPosition() + delta);
-        if (duration > 0) target = Math.min(duration, target);
-        player.seekToPosition(target); ++version;
+        long base = pendingSeekMs >= 0 ? pendingSeekMs : player.getCurrentPosition();
+        long target = Math.max(0, base + delta);
+        // Seeking onto the end would finish the track and advance the queue.
+        if (duration > 0) target = Math.min(Math.max(0, duration - SEEK_END_GUARD_MS), target);
+        pendingSeekMs = target;
+        lastSeekInputMs = android.os.SystemClock.uptimeMillis();
+        if (duration > 0) progress = (int)Math.min(1000, target * 1000 / duration);
+        ++version;
+    }
+
+    private void commitPendingSeek() {
+        if (pendingSeekMs < 0 || player == null) return;
+        long target = pendingSeekMs;
+        pendingSeekMs = -1;
+        player.seekToPosition(target);
+        player.play();
+        playing = true; ++version;
     }
 
     void destroy() {
