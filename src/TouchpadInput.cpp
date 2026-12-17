@@ -1,6 +1,7 @@
 #include "TouchpadInput.h"
 
 #include "HandPoseXr.h"
+#include "SurfaceContact.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,13 +21,14 @@ void TouchpadInput::Reset() {
     multiGesture = false;
     multiSwipeDone = false;
     multiFingerMask = 0;
+    fingerContactMask = 0;
     handPose.Reset();
     touchStart = 0;
 }
 
 void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
                            const OVR::Posef& pose, XrTime time,
-                           float halfExtent) {
+                           float halfExtent, bool onPalm) {
     tapped = false;
     horizontalSteps = 0;
     verticalSteps = 0;
@@ -36,6 +38,7 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         Reset();
         return;
     }
+    const SurfaceContact::Gaps gaps = SurfaceContact::For(onPalm);
     const HandPose::Shape shape = ClassifyHand(handPose, hand);
     const OVR::Matrix4f inversePose = OVR::Matrix4f(pose).Inverted();
     constexpr XrHandJointEXT fingers[] = {
@@ -50,12 +53,13 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         const float fingerRadius = std::clamp(joint.radius, 0.003f, 0.015f);
         if (halfExtent > 0.0f && std::fabs(point.x) <= halfExtent &&
             std::fabs(point.z) <= halfExtent && point.y >= -0.060f &&
-            point.y <= fingerRadius + 0.010f) {
+            SurfaceContact::Touching(gaps, (fingerContactMask >> i) & 1u, point.y, fingerRadius)) {
             touchingMask |= 1u << i;
             fingerX[i] = point.x;
             fingerZ[i] = point.z;
         }
     }
+    fingerContactMask = touchingMask;
     const int touchingCount = __builtin_popcount(touchingMask);
     // Swipe needs exactly index + middle extended (thumb tucked) and both
     // tips on the surface; slide/turn/tap need only the index extended.
@@ -122,7 +126,7 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
     const bool inside = halfExtent > 0.0f &&
         std::fabs(local.x) <= halfExtent && std::fabs(local.z) <= halfExtent;
-    if (local.y > tipRadius + 0.012f) armed = true;
+    if (SurfaceContact::Lifted(gaps, local.y, tipRadius)) armed = true;
     if (!inside || local.y < -0.060f) {
         // Side exit cancels the stroke; allow realistic finger penetration.
         contact = false;
@@ -131,7 +135,7 @@ void TouchpadInput::Update(const XrHandJointLocationsEXT& hand,
         touchStart = 0;
         return;
     }
-    const bool touching = local.y <= tipRadius + 0.010f;
+    const bool touching = SurfaceContact::Touching(gaps, contact, local.y, tipRadius);
 
     if (touching && !contact) {
         startX = stepX = local.x;

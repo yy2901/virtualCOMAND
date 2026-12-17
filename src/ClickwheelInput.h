@@ -17,7 +17,7 @@ struct ClickwheelInput {
 
     void Reset();
     void Update(const XrHandJointLocationsEXT& hand, const OVR::Posef& pose,
-                XrTime time, float radius);
+                XrTime time, float radius, bool onPalm);
 
 private:
     HandPose::Classifier handPose;
@@ -33,6 +33,7 @@ private:
     bool multiGesture = false;
     bool multiSwipeDone = false;
     unsigned multiFingerMask = 0;
+    unsigned fingerContactMask = 0;
     float multiStartX = 0.0f, multiStartZ = 0.0f;
     XrTime touchStart = 0;
     XrTime lastTapTime = 0;

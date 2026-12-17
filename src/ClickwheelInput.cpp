@@ -1,6 +1,7 @@
 #include "ClickwheelInput.h"
 
 #include "HandPoseXr.h"
+#include "SurfaceContact.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,7 @@ void ClickwheelInput::Reset() {
     multiGesture = false;
     multiSwipeDone = false;
     multiFingerMask = 0;
+    fingerContactMask = 0;
     handPose.Reset();
     scrolled = false;
     armed = true;
@@ -25,7 +27,7 @@ void ClickwheelInput::Reset() {
 }
 
 void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
-                             const OVR::Posef& pose, XrTime time, float radius) {
+                             const OVR::Posef& pose, XrTime time, float radius, bool onPalm) {
     tapped = false;
     scrollSteps = 0;
     horizontalSteps = 0;
@@ -34,6 +36,7 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         Reset();
         return;
     }
+    const SurfaceContact::Gaps gaps = SurfaceContact::For(onPalm);
     const HandPose::Shape shape = ClassifyHand(handPose, hand);
     const OVR::Matrix4f inversePose = OVR::Matrix4f(pose).Inverted();
     // Keep the same fingertips throughout a swipe so entering/leaving fingers
@@ -49,12 +52,13 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         const OVR::Vector3f point = inversePose.Transform(OvrFromXr(joint.pose.position));
         const float fingerRadius = std::clamp(joint.radius, 0.003f, 0.015f);
         if (radius > 0.0f && point.x * point.x + point.z * point.z <= radius * radius &&
-            point.y >= -0.060f && point.y <= fingerRadius + 0.010f) {
+            point.y >= -0.060f && SurfaceContact::Touching(gaps, (fingerContactMask >> i) & 1u, point.y, fingerRadius)) {
             touchingMask |= 1u << i;
             fingerX[i] = point.x;
             fingerZ[i] = point.z;
         }
     }
+    fingerContactMask = touchingMask;
     const int touchingCount = __builtin_popcount(touchingMask);
     // Swipe needs exactly index + middle extended (thumb tucked) and both
     // tips on the surface; slide/turn/tap need only the index extended.
@@ -124,7 +128,7 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
     const float tipRadius = std::clamp(hand.jointLocations[tip].radius, 0.003f, 0.015f);
     const bool inside = radius > 0.0f &&
         local.x * local.x + local.z * local.z <= radius * radius;
-    if (local.y > tipRadius + 0.012f) armed = true;
+    if (SurfaceContact::Lifted(gaps, local.y, tipRadius)) armed = true;
     if (!inside || local.y < -0.060f) {
         // Side exit cancels the gesture; allow realistic finger penetration.
         contact = false;
@@ -134,7 +138,7 @@ void ClickwheelInput::Update(const XrHandJointLocationsEXT& hand,
         turn.Reset();
         return;
     }
-    const bool touching = local.y <= tipRadius + 0.010f;
+    const bool touching = SurfaceContact::Touching(gaps, contact, local.y, tipRadius);
     if (touching && !contact) {
         startX = local.x;
         startZ = local.z;

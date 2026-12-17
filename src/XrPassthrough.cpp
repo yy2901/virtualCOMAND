@@ -1527,11 +1527,7 @@ int main() {
                 detached[family] = true;
                 handlePoses[family] = surfacePoses[family] = root;
                 handleSizes[family] = palmSurfaceRadius;
-                *rig = HandlePlaneRig();
-                rig->masterLocal = palmHandleLocal;
-                rig->sizeLocal = OVR::Vector3f(0, 0, palmSurfaceRadius);
-                rig->slaveFromSize = OVR::Vector3f(
-                    palmSurfaceRadius + 0.045f, 0, -palmSurfaceRadius);
+                *rig = HandlePlaneRig::FromPalm(palmSurfaceRadius);
                 clickwheel.Reset();
                 touchpad.Reset();
                 ALOGE("Surface %d detached from left palm", family);
@@ -1567,6 +1563,8 @@ int main() {
                 (wasSizing && !surfaceResizer.dragging) ||
                 (wasThird && !thirdHandle.dragging);
             rig->Fit(handlePoses[family], surfacePoses[family], handleSizes[family]);
+            rig->SnapSlaveToOutline(handlePoses[family], surfacePoses[family],
+                                    handleSizes[family], mode == SurfaceMode::Pad);
             if (releasedHandle && rig->fitted)
                 ALOGE("Three-point surface fitted for handle %d", family);
             else if (releasedHandle && rig->Count() == 3 && !rig->fitted)
@@ -1815,14 +1813,16 @@ int main() {
         if (mode == SurfaceMode::Wheel) {
             if (canInteract) {
                 clickwheel.Update(rightHand, controlPose,
-                                  frameState.predictedDisplayTime, activeRadius);
+                                  frameState.predictedDisplayTime, activeRadius,
+                                  attached);
                 wheelNavigate(clickwheel.scrollSteps, clickwheel.horizontalSteps,
                               clickwheel.verticalSteps, clickwheel.tapped);
             } else clickwheel.Reset();
         } else if (mode == SurfaceMode::Pad) {
             if (canInteract) {
                 touchpad.Update(rightHand, controlPose,
-                                frameState.predictedDisplayTime, activeRadius);
+                                frameState.predictedDisplayTime, activeRadius,
+                                  attached);
                 if (activePanelTab == 1) {
 #if defined(XR_USE_PLATFORM_ANDROID)
                     if (navigateAppleMusic &&

@@ -407,37 +407,58 @@ void Geometry::CreateCylinder() {
     GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
 }
 
-void Geometry::CreateHandleBox() {
+void Geometry::CreateHandleKnob() {
     struct Vertex {
         float position[3];
         float normal[3];
         unsigned char color[4];
     };
-    const unsigned char silver[4] = {175, 185, 195, 255};
-    const float corners[8][3] = {
-        {-1, 0, -1}, {1, 0, -1}, {-1, 1, -1}, {1, 1, -1},
-        {-1, 0, 1}, {1, 0, 1}, {-1, 1, 1}, {1, 1, 1}};
-    const int faces[6][4] = {
-        {0, 1, 3, 2}, {5, 4, 6, 7}, {4, 0, 2, 6},
-        {1, 5, 7, 3}, {4, 5, 1, 0}, {2, 3, 7, 6}};
-    const float normals[6][3] = {
-        {0, 0, -1}, {0, 0, 1}, {-1, 0, 0},
-        {1, 0, 0}, {0, -1, 0}, {0, 1, 0}};
+    struct ProfilePoint {
+        float r, y, nr, ny;
+    };
+    // Unit lathe profile (radius 1, height 1): flat base, rounded foot bevel,
+    // straight grip, and a shallow dome cap. Normals are in unit space; the
+    // shader's inverse-transpose keeps them right under non-uniform scaling.
+    constexpr float halfPi = 1.57079632679f;
+    constexpr float footRadius = 0.18f, footHeight = 0.10f, capStart = 0.74f;
+    std::vector<ProfilePoint> profile;
+    profile.push_back({0.0f, 0.0f, 0.0f, -1.0f});
+    for (int i = 0; i <= 6; ++i) {
+        const float t = -halfPi + halfPi * i / 6;
+        profile.push_back({1.0f - footRadius + footRadius * std::cos(t),
+            footHeight + footHeight * std::sin(t),
+            std::cos(t) / footRadius, std::sin(t) / footHeight});
+    }
+    profile.push_back({1.0f, capStart, 1.0f, 0.0f});
+    for (int i = 0; i <= 12; ++i) {
+        const float t = halfPi * i / 12;
+        profile.push_back({std::cos(t), capStart + (1.0f - capStart) * std::sin(t),
+            std::cos(t), std::sin(t) / (1.0f - capStart)});
+    }
+    constexpr int segments = 48;
+    constexpr float tau = 6.28318530718f;
+    const unsigned char white[4] = {242, 243, 245, 255};
     std::vector<Vertex> vertices;
     std::vector<uint16_t> indices;
-    vertices.reserve(24);
-    indices.reserve(36);
-    for (int face = 0; face < 6; ++face) {
-        const uint16_t base = static_cast<uint16_t>(vertices.size());
-        for (int i = 0; i < 4; ++i) {
-            const float* p = corners[faces[face][i]];
-            const float* n = normals[face];
-            vertices.push_back({{p[0], p[1], p[2]}, {n[0], n[1], n[2]},
-                {silver[0], silver[1], silver[2], silver[3]}});
+    vertices.reserve(profile.size() * segments);
+    for (const ProfilePoint& p : profile) {
+        const float length = std::hypot(p.nr, p.ny);
+        for (int i = 0; i < segments; ++i) {
+            const float angle = tau * i / segments;
+            const float x = std::cos(angle), z = std::sin(angle);
+            vertices.push_back({{p.r * x, p.y, p.r * z},
+                {p.nr / length * x, p.ny / length, p.nr / length * z},
+                {white[0], white[1], white[2], white[3]}});
         }
-        indices.insert(indices.end(), {uint16_t(base), uint16_t(base + 1),
-            uint16_t(base + 2), uint16_t(base), uint16_t(base + 2),
-            uint16_t(base + 3)});
+    }
+    for (size_t ring = 0; ring + 1 < profile.size(); ++ring) {
+        for (int i = 0; i < segments; ++i) {
+            const uint16_t a = static_cast<uint16_t>(ring * segments + i);
+            const uint16_t b = static_cast<uint16_t>(ring * segments + (i + 1) % segments);
+            const uint16_t c = static_cast<uint16_t>(a + segments);
+            const uint16_t d = static_cast<uint16_t>(b + segments);
+            indices.insert(indices.end(), {a, c, b, b, c, d});
+        }
     }
     VertexCount = static_cast<int>(vertices.size());
     IndexCount = static_cast<int>(indices.size());
@@ -850,30 +871,45 @@ static const char HANDLE_VERTEX_SHADER[] =
     "uniform SceneMatrices { mat4 ViewMatrix[NUM_VIEWS]; mat4 ProjectionMatrix[NUM_VIEWS]; } sm;\n"
     "out vec3 eyePosition;\n"
     "out vec3 eyeNormal;\n"
+    "out vec3 localPosition;\n"
     "void main() {\n"
     "  mat4 viewModel = sm.ViewMatrix[VIEW_ID] * ModelMatrix;\n"
     "  vec4 eye = viewModel * vec4(vertexPosition, 1.0);\n"
     "  eyePosition = eye.xyz;\n"
     "  eyeNormal = transpose(inverse(mat3(viewModel))) * vertexNormal;\n"
+    "  localPosition = vertexPosition;\n"
     "  gl_Position = sm.ProjectionMatrix[VIEW_ID] * eye;\n"
     "}\n";
 
+// White satin knob matching DIAL 5: knurled grip, a fine groove under a
+// concentric-brushed dome cap.
 static const char HANDLE_FRAGMENT_SHADER[] =
     "precision highp float;\n"
     "in vec3 eyePosition;\n"
     "in vec3 eyeNormal;\n"
+    "in vec3 localPosition;\n"
     "out vec4 outColor;\n"
+    "float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }\n"
     "void main() {\n"
     "  vec3 N = normalize(eyeNormal);\n"
     "  vec3 V = normalize(-eyePosition);\n"
-    "  vec3 R = reflect(-V, N);\n"
-    "  vec3 env = mix(vec3(0.15, 0.19, 0.22), vec3(0.52, 0.56, 0.60), clamp(R.y * 0.5 + 0.5, 0.0, 1.0));\n"
-    "  float ndv = clamp(dot(N, V), 0.0, 1.0);\n"
-    "  vec3 fresnel = vec3(0.68, 0.72, 0.76) + vec3(0.32, 0.28, 0.24) * pow(1.0 - ndv, 5.0);\n"
-    "  vec3 L = normalize(vec3(0.4, 0.8, 0.5));\n"
-    "  float key = pow(max(dot(reflect(-L, N), V), 0.0), 18.0) * 0.22;\n"
-    "  vec3 metal = env * fresnel * 0.88 + vec3(0.08, 0.09, 0.10) + key;\n"
-    "  outColor = vec4(metal, 0.96);\n"
+    "  vec3 L = normalize(vec3(0.35, 0.85, 0.40));\n"
+    "  float y = localPosition.y;\n"
+    "  float r = length(localPosition.xz);\n"
+    "  float angle = atan(localPosition.z, localPosition.x);\n"
+    "  float cap = smoothstep(0.76, 0.80, y);\n"
+    "  float grip = smoothstep(0.16, 0.20, y) * (1.0 - smoothstep(0.64, 0.68, y));\n"
+    "  float ridge = abs(fract(angle * 3.8197) - 0.5) * 2.0;\n"
+    "  float knurl = mix(1.0, 0.88 + 0.12 * smoothstep(0.25, 0.75, ridge), grip);\n"
+    "  float groove = smoothstep(0.018, 0.0, abs(y - 0.71)) * 0.16;\n"
+    "  float rings = 0.955 + 0.045 * hash(floor(r * 40.0));\n"
+    "  float pattern = mix(knurl - groove, rings, cap);\n"
+    "  vec3 base = vec3(0.95, 0.955, 0.96) * pattern;\n"
+    "  float diffuse = 0.58 + 0.42 * max(dot(N, L), 0.0);\n"
+    "  vec3 H = normalize(L + V);\n"
+    "  float sheen = pow(max(dot(N, H), 0.0), mix(18.0, 60.0, cap)) * mix(0.18, 0.32, cap);\n"
+    "  float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0) * 0.10;\n"
+    "  outColor = vec4(base * diffuse + vec3(sheen + rim), 0.98);\n"
     "}\n";
 
 static const char DIAL_VERTEX_SHADER[] =
@@ -1211,7 +1247,7 @@ void Scene::Clear() {
     HandShadedProgram.Clear();
     Box.Clear();
     Cylinder.Clear();
-    HandleBox.Clear();
+    HandleKnob.Clear();
     HandMesh.Clear();
     HandVisible = false;
     CircleProgram.Clear();
@@ -1329,7 +1365,7 @@ void Scene::CreateVAOs() {
         // Box
         Box.CreateVAO();
         Cylinder.CreateVAO();
-        HandleBox.CreateVAO();
+        HandleKnob.CreateVAO();
         DebugQuad.CreateVAO();
         WheelQuad.CreateVAO();
 
@@ -1343,7 +1379,7 @@ void Scene::DestroyVAOs() {
         Axes.DestroyVAO();
         Box.DestroyVAO();
         Cylinder.DestroyVAO();
-        HandleBox.DestroyVAO();
+        HandleKnob.DestroyVAO();
         if (HandMesh.VertexArrayObject != 0) HandMesh.DestroyVAO();
         DebugQuad.DestroyVAO();
         WheelQuad.DestroyVAO();
@@ -1392,7 +1428,7 @@ void Scene::Create() {
     }
     Box.CreateBox();
     Cylinder.CreateCylinder();
-    HandleBox.CreateHandleBox();
+    HandleKnob.CreateHandleKnob();
     WheelQuad.CreateWheelQuad();
 
     // Circle
@@ -1574,7 +1610,7 @@ void Scene::Destroy() {
     HandShadedProgram.Destroy();
     Box.Destroy();
     Cylinder.Destroy();
-    HandleBox.Destroy();
+    HandleKnob.Destroy();
     if (HandMesh.VertexBuffer != 0) HandMesh.Destroy();
     CircleProgram.Destroy();
     DebugProgram.Destroy();
@@ -1962,37 +1998,29 @@ void AppRenderer::RenderFrame(AppRenderer::FrameIn frameIn) {
                 prg.UniformLocation[Uniform::Index::MODEL_MATRIX], 1, GL_TRUE, &model.M[0][0]);
             GL(glDrawElements(GL_TRIANGLES, geo.IndexCount, GL_UNSIGNED_SHORT, NULL));
         }
-        auto& handleGeo = scene.HandleBox;
+        auto& handleGeo = scene.HandleKnob;
         auto& handlePrg = scene.HandleProgram;
         GL(glUseProgram(handlePrg.Program));
         GL(glBindBufferBase(GL_UNIFORM_BUFFER,
             handlePrg.UniformBinding[Uniform::Index::SCENE_MATRICES], scene.SceneMatrices));
         GL(glBindVertexArray(handleGeo.VertexArrayObject));
-        if (scene.dial.Active && scene.HandleVisible) {
-            const Matrix4f handleModel = Matrix4f(scene.HandlePose) *
-                Matrix4f::Translation(scene.HandleOffset) *
-                Matrix4f::Scaling(0.0035f, 0.030f, 0.0035f);
-            GL(glUniformMatrix4fv(
-                handlePrg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-                1, GL_TRUE, &handleModel.M[0][0]));
-            GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
-        }
-        if (scene.dial.Active && scene.ThirdHandleVisible) {
-            const Matrix4f thirdModel = Matrix4f(scene.HandlePose) *
-                Matrix4f::Translation(scene.ThirdHandleOffset) *
-                Matrix4f::Scaling(0.0030f, 0.028f, 0.0030f);
+        // Knobs grow slightly while pinched so the active handle is obvious.
+        auto drawKnob = [&](const OVR::Vector3f& offset, float radius, float height,
+                            bool dragging) {
+            const float grow = dragging ? 1.15f : 1.0f;
+            const Matrix4f model = Matrix4f(scene.HandlePose) *
+                Matrix4f::Translation(offset) *
+                Matrix4f::Scaling(radius * grow, height * grow, radius * grow);
             GL(glUniformMatrix4fv(handlePrg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-                1, GL_TRUE, &thirdModel.M[0][0]));
+                1, GL_TRUE, &model.M[0][0]));
             GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
-        }
-        if (scene.dial.Active && scene.ResizeHandleVisible) {
-            const Matrix4f resizeModel = Matrix4f(scene.HandlePose) *
-                Matrix4f::Translation(scene.ResizeHandleOffset) *
-                Matrix4f::Scaling(0.0025f, 0.025f, 0.0025f);
-            GL(glUniformMatrix4fv(handlePrg.UniformLocation[Uniform::Index::MODEL_MATRIX],
-                1, GL_TRUE, &resizeModel.M[0][0]));
-            GL(glDrawElements(GL_TRIANGLES, handleGeo.IndexCount, GL_UNSIGNED_SHORT, NULL));
-        }
+        };
+        if (scene.dial.Active && scene.HandleVisible)
+            drawKnob(scene.HandleOffset, 0.0055f, 0.016f, scene.HandleDragging);
+        if (scene.dial.Active && scene.ThirdHandleVisible)
+            drawKnob(scene.ThirdHandleOffset, 0.0047f, 0.014f, scene.ThirdHandleDragging);
+        if (scene.dial.Active && scene.ResizeHandleVisible)
+            drawKnob(scene.ResizeHandleOffset, 0.0047f, 0.014f, scene.ResizeHandleDragging);
         GL(glBindVertexArray(0));
         GL(glUseProgram(0));
     }
