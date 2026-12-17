@@ -32,7 +32,8 @@ final class AppleMusicSdk {
     static final boolean BROWSER_ENABLED = true;
     private static final int LAST_TAB = BROWSER_ENABLED ? 1 : 0;
     static final class Item {
-        final String id, type, title, subtitle, artwork;
+        final String id, type, title, subtitle;
+        volatile String artwork; // Artists may fill this later with an album cover.
         volatile android.graphics.Bitmap cover;
         Item(JSONObject resource) {
             id = resource.optString("id");
@@ -42,9 +43,26 @@ final class AppleMusicSdk {
                 attributes.optString("name", attributes.optString("title", "Untitled"));
             subtitle = attributes == null ? "" : attributes.optString("artistName", "");
             JSONObject art = attributes == null ? null : attributes.optJSONObject("artwork");
+            if (art == null) art = catalogArtwork(resource);
             artwork = art == null ? "" : art.optString("url", "")
                 .replace("{w}", "300").replace("{h}", "300");
         }
+
+        // Library artists carry only a name; their photo lives on the included catalog artist.
+        private static JSONObject catalogArtwork(JSONObject resource) {
+            JSONObject relationships = resource.optJSONObject("relationships");
+            JSONObject catalog = relationships == null ? null : relationships.optJSONObject("catalog");
+            JSONArray data = catalog == null ? null : catalog.optJSONArray("data");
+            JSONObject artist = data == null ? null : data.optJSONObject(0);
+            JSONObject attributes = artist == null ? null : artist.optJSONObject("attributes");
+            return attributes == null ? null : attributes.optJSONObject("artwork");
+        }
+    }
+
+    /** One menu level: the library list it shows and its heading. */
+    private static final class Page {
+        final String path, heading;
+        Page(String path, String heading) { this.path = path; this.heading = heading; }
     }
 
     private static final class CachedList {
@@ -71,6 +89,16 @@ final class AppleMusicSdk {
         java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.Map<String, Long> failedCovers =
         new java.util.concurrent.ConcurrentHashMap<>();
+    // Artist id -> first album cover URL ("" when the artist has none).
+    private final java.util.Map<String, String> artistFallback =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> artistLookups =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+    // Each section keeps its own page stack; each list path remembers its focused item id.
+    private final List<ArrayList<Page>> stacks = new ArrayList<>();
+    private final java.util.Map<String, String> selections =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile String currentPath, itemsPath;
     private volatile String nowArtwork;
     private volatile int nowButton = 1; // 0 previous, 1 play/pause, 2 next
     private volatile boolean buttonFocus; // Meta D-pad selects transport buttons.
@@ -81,7 +109,6 @@ final class AppleMusicSdk {
     private volatile int sidebarFocus = 1;
     private volatile boolean backFocus; // Back button above the cover flow (level > 0).
     private volatile String heading = SECTIONS[1];
-    private volatile String parentArtistTitle = "";
     private final NativeActivity activity;
     private final AppleMusicApi api;
     private final SharedPreferences prefs;
@@ -96,7 +123,6 @@ final class AppleMusicSdk {
     private volatile List<Item> items = Collections.emptyList();
     private volatile String status;
     private volatile int version, section = 1, focus, level;
-    private volatile String parentArtistId;
     private volatile String nowTitle = "Nothing playing";
     private volatile boolean playing;
     private volatile boolean loginInProgress;
@@ -129,7 +155,12 @@ final class AppleMusicSdk {
         };
         status = !api.isConfigured() ? "MusicKit token missing or expired" :
             connected() ? "Loading Apple Music library" : "Connect Apple Music";
-        if (connected()) refresh();
+        for (int i = 0; i < SECTIONS.length; ++i) {
+            ArrayList<Page> stack = new ArrayList<>();
+            stack.add(new Page(topPath(i), SECTIONS[i]));
+            stacks.add(stack);
+        }
+        if (connected()) enter();
     }
 
     boolean configured() { return api.isConfigured(); }
@@ -187,7 +218,7 @@ final class AppleMusicSdk {
             clearLibraryCache();
             if (player != null)
                 player.getPlaybackStoreConfiguration().notifyTokenChanged(activity, tokens);
-            refresh();
+            enter();
         } catch (RuntimeException error) {
             status = "Apple Music sign-in failed"; ++version;
             android.util.Log.e("VirtualCOMAND", "MusicKit result failed", error);
@@ -341,7 +372,7 @@ final class AppleMusicSdk {
         for (int i = 0; i < Math.abs(steps); ++i) {
             if (region == TABS) {
                 if (direction > 0 && tabFocus == LAST_TAB) {
-                    focusRegion(CENTER); backFocus = level > 0; focus = 0;
+                    focusRegion(CENTER); backFocus = level > 0;
                 } else tabFocus = Math.max(0, Math.min(LAST_TAB, tabFocus + direction));
             } else if (region == SIDEBAR) {
                 if (direction < 0 && sidebarFocus == 0) {
@@ -365,12 +396,11 @@ final class AppleMusicSdk {
     }
 
     private void goBack() {
-        backFocus = false; focus = 0; items = Collections.emptyList();
-        if (section == 2 && level == 2 && parentArtistId != null) {
-            level = 1; heading = parentArtistTitle; ++version;
-            fetch("v1/me/library/artists/" + android.net.Uri.encode(parentArtistId) +
-                "/albums?limit=100", section, 1);
-        } else { level = 0; heading = SECTIONS[section]; ++version; refresh(); }
+        remember();
+        backFocus = false;
+        ArrayList<Page> stack = stacks.get(section);
+        if (stack.size() > 1) stack.remove(stack.size() - 1);
+        enter();
     }
 
     private void moveFocus(int delta) {
@@ -378,44 +408,67 @@ final class AppleMusicSdk {
         requestVisibleArtwork();
     }
 
+    // Another section resumes at the level and item it was left on; the current one goes home.
     private void openSection(int target) {
         focusRegion(CENTER);
-        if (target == section && level == 0) { ++version; return; }
-        section = target; level = 0; focus = 0; items = Collections.emptyList();
-        heading = SECTIONS[target];
-        ++version; refresh();
+        ArrayList<Page> stack = stacks.get(target);
+        if (target == section && stack.size() == 1) { ++version; return; }
+        remember();
+        if (target == section) while (stack.size() > 1) stack.remove(stack.size() - 1);
+        section = target; backFocus = false;
+        enter();
     }
 
-    private void refresh() {
-        if (!connected() || level != 0) return;
-        status = "Loading " + SECTIONS[section]; ++version;
-        final int requestedSection = section;
-        final String path = "v1/me/library/" +
-            (requestedSection == 0 ? "playlists" : requestedSection == 1 ? "albums" : "artists") +
-            "?limit=40";
-        fetch(path, requestedSection, 0);
+    private static String topPath(int section) {
+        return section == 0 ? "v1/me/library/playlists?limit=40" :
+            section == 1 ? "v1/me/library/albums?limit=40" :
+            "v1/me/library/artists?limit=40&include=catalog";
+    }
+
+    private static String artistAlbumsPath(String artistId) {
+        return "v1/me/library/artists/" + android.net.Uri.encode(artistId) + "/albums?limit=100";
     }
 
     private void open(Item item) {
         final boolean artistAlbum = section == 2 && level == 1;
-        String kind = artistAlbum || section == 1 ? "albums" : section == 0 ? "playlists" : "artists";
-        String relationship = section == 2 && !artistAlbum ? "albums" : "tracks";
-        if (section == 2 && !artistAlbum) { parentArtistId = item.id; parentArtistTitle = item.title; }
-        level = artistAlbum ? 2 : 1; focus = 0; backFocus = false; items = Collections.emptyList();
-        heading = item.title;
-        status = "Loading " + item.title; ++version;
-        fetch("v1/me/library/" + kind + "/" +
-            android.net.Uri.encode(item.id) + "/" + relationship + "?limit=100", section, level);
+        String path = section == 2 && !artistAlbum ? artistAlbumsPath(item.id) :
+            "v1/me/library/" + (artistAlbum || section == 1 ? "albums" : "playlists") + "/" +
+            android.net.Uri.encode(item.id) + "/tracks?limit=100";
+        remember();
+        stacks.get(section).add(new Page(path, item.title));
+        backFocus = false;
+        enter();
+    }
+
+    private void remember() {
+        List<Item> current = items;
+        String path = itemsPath;
+        int index = focus;
+        if (path != null && index < current.size()) selections.put(path, current.get(index).id);
+    }
+
+    // Shows the top page of the current section; a cached list replaces the old one in place.
+    private void enter() {
+        ArrayList<Page> stack = stacks.get(section);
+        Page page = stack.get(stack.size() - 1);
+        currentPath = page.path;
+        level = stack.size() - 1; heading = page.heading;
+        if (!connected()) { ++version; return; }
+        if (listCache.get(page.path) == null) {
+            items = Collections.emptyList(); itemsPath = null; focus = 0;
+            status = "Loading " + page.heading; ++version;
+        }
+        fetch(page.path);
     }
 
     /**
      * Stale-while-revalidate: memory, then the app-private disk cache, are shown at once; the
      * network is only asked when the cached copy is older than LIST_TTL_MS.
      */
-    private void fetch(String path, int requestedSection, int requestedLevel) {
+    private void fetch(String path) {
         final int request = requestSequence.incrementAndGet();
         CachedList cached = listCache.get(path);
-        if (cached != null) show(cached.items, request, requestedSection, requestedLevel, false);
+        if (cached != null) show(cached.items, request, path);
         if (cached != null && System.currentTimeMillis() - cached.time < LIST_TTL_MS) return;
         worker.execute(() -> {
             CachedList stored = cached;
@@ -423,25 +476,12 @@ final class AppleMusicSdk {
                 stored = readDisk(path);
                 if (stored != null) {
                     listCache.put(path, stored);
-                    show(stored.items, request, requestedSection, requestedLevel, false);
+                    show(stored.items, request, path);
                     if (System.currentTimeMillis() - stored.time < LIST_TTL_MS) return;
                 }
             }
             try {
-                JSONArray raw = new JSONArray();
-                String next = path;
-                while (next != null && raw.length() < 200) {
-                    JSONObject response = api.get(next, tokens.getUserToken());
-                    JSONArray data = response.optJSONArray("data");
-                    if (data != null) for (int i = 0; i < data.length(); ++i) raw.put(data.get(i));
-                    next = response.optString("next", null);
-                    if (next != null && next.startsWith("/")) next = next.substring(1);
-                    if (next != null && !next.startsWith("v1/")) next = null;
-                }
-                CachedList fresh = new CachedList(parse(raw), System.currentTimeMillis());
-                listCache.put(path, fresh);
-                writeDisk(path, raw, fresh.time);
-                show(fresh.items, request, requestedSection, requestedLevel, stored != null);
+                show(download(path).items, request, path);
             } catch (Exception error) {
                 if (stored == null && requestSequence.get() == request) {
                     status = "Library request failed: " + error.getMessage(); ++version;
@@ -451,13 +491,44 @@ final class AppleMusicSdk {
         });
     }
 
-    private void show(List<Item> loaded, int request, int requestedSection,
-                      int requestedLevel, boolean keepFocus) {
-        if (requestSequence.get() != request ||
-            section != requestedSection || level != requestedLevel) return;
-        String focusedId = keepFocus && focus < items.size() ? items.get(focus).id : null;
-        for (Item item : loaded) if (item.cover == null) item.cover = covers.get(item.artwork);
-        items = loaded;
+    private CachedList download(String path) throws Exception {
+        JSONArray raw = new JSONArray();
+        String next = path;
+        java.util.regex.Matcher includeMatch =
+            java.util.regex.Pattern.compile("include=[^&]*").matcher(path);
+        String include = includeMatch.find() ? includeMatch.group() : null;
+        while (next != null && raw.length() < 200) {
+            JSONObject response = api.get(next, tokens.getUserToken());
+            JSONArray data = response.optJSONArray("data");
+            if (data != null) for (int i = 0; i < data.length(); ++i) raw.put(data.get(i));
+            next = response.optString("next", null);
+            if (next != null && next.startsWith("/")) next = next.substring(1);
+            if (next != null && !next.startsWith("v1/")) next = null;
+            // The API's next link drops include=, so later artist pages would lose photos.
+            if (next != null && include != null && !next.contains("include="))
+                next += (next.contains("?") ? "&" : "?") + include;
+        }
+        CachedList fresh = new CachedList(parse(raw), System.currentTimeMillis());
+        listCache.put(path, fresh);
+        writeDisk(path, raw, fresh.time);
+        return fresh;
+    }
+
+    // Focus follows the item already shown for this list, else the one remembered for it.
+    private void show(List<Item> loaded, int request, String path) {
+        if (requestSequence.get() != request || !path.equals(currentPath)) return;
+        List<Item> previous = items;
+        int previousFocus = focus;
+        String focusedId = path.equals(itemsPath) && previousFocus < previous.size() ?
+            previous.get(previousFocus).id : selections.get(path);
+        for (Item item : loaded) {
+            if (item.artwork.isEmpty()) {
+                String fallback = artistFallback.get(item.id);
+                if (fallback != null) item.artwork = fallback;
+            }
+            if (item.cover == null && !item.artwork.isEmpty()) item.cover = covers.get(item.artwork);
+        }
+        items = loaded; itemsPath = path;
         int restored = 0;
         if (focusedId != null)
             for (int i = 0; i < loaded.size(); ++i)
@@ -527,8 +598,45 @@ final class AppleMusicSdk {
         List<Item> current = items;
         for (int i = Math.max(0,focus-2); i < Math.min(current.size(),focus+4); ++i) {
             Item item = current.get(i);
-            if (item.cover == null) item.cover = artwork(item.artwork);
+            if (item.artwork.isEmpty()) requestArtistFallback(item);
+            else if (item.cover == null) item.cover = artwork(item.artwork);
         }
+    }
+
+    // Artists without a catalog photo borrow their first album cover; the album list it
+    // reads is the same cached list opening the artist shows.
+    private void requestArtistFallback(Item item) {
+        if (!"library-artists".equals(item.type) || artistFallback.containsKey(item.id)) return;
+        Long failed = failedCovers.get("artist:" + item.id);
+        if (failed != null && android.os.SystemClock.uptimeMillis() - failed < 60_000) return;
+        if (!artistLookups.add(item.id)) return;
+        artworkWorker.execute(() -> {
+            try {
+                String path = artistAlbumsPath(item.id);
+                CachedList albums = listCache.get(path);
+                if (albums == null) albums = readDisk(path);
+                if (albums != null) listCache.put(path, albums);
+                else albums = download(path);
+                String url = "";
+                for (Item album : albums.items)
+                    if (album.artwork.startsWith("https://")) { url = album.artwork; break; }
+                artistFallback.put(item.id, url);
+                if (url.isEmpty()) return;
+                item.artwork = url;
+                for (Item shown : items)
+                    if (shown.id.equals(item.id) && shown.artwork.isEmpty()) shown.artwork = url;
+                android.graphics.Bitmap cover = artwork(url);
+                if (cover != null) {
+                    for (Item shown : items) if (url.equals(shown.artwork)) shown.cover = cover;
+                    ++version;
+                }
+            } catch (Exception error) {
+                failedCovers.put("artist:" + item.id, android.os.SystemClock.uptimeMillis());
+                android.util.Log.w("VirtualCOMAND", "Artist cover fallback failed", error);
+            } finally {
+                artistLookups.remove(item.id);
+            }
+        });
     }
 
     private android.graphics.Bitmap artwork(String url) {
