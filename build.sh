@@ -55,9 +55,7 @@ cp "$repo_dir/android/assets/fonts/WorkSans-Regular.ttf" \
   "$sample_dir/assets/fonts/WorkSans-Regular.ttf"
 cp "$repo_dir/android/assets/fonts/OFL.txt" \
   "$sample_dir/assets/fonts/OFL.txt"
-mkdir -p "$sample_dir/assets/covers" "$sample_dir/assets/audio"
-cp "$repo_dir"/android/assets/covers/*.jpg "$sample_dir/assets/covers/"
-cp "$repo_dir/android/assets/audio/xeno_tone.mp3" "$sample_dir/assets/audio/"
+rm -rf "$sample_dir/assets/covers" "$sample_dir/assets/audio"
 mkdir -p "$sample_dir/res/raw"
 mkdir -p "$sample_dir/res/values"
 cp "$repo_dir/android/res/values/strings.xml" "$sample_dir/res/values/strings.xml"

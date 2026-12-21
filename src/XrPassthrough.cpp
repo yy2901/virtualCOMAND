@@ -664,10 +664,6 @@ int main() {
         Env->GetMethodID(activityClass, "attachMusicPanelTexture", "(I)V");
     const jmethodID updateMusicPanelTexture =
         Env->GetMethodID(activityClass, "updateMusicPanelTexture", "()[F");
-    const jmethodID syncMusicPlayback =
-        Env->GetMethodID(activityClass, "syncMusicPlayback", "(IIII)V");
-    const jmethodID getMusicPosition =
-        Env->GetMethodID(activityClass, "getMusicPositionPermille", "()I");
     const jmethodID isMusicPanelAnimating =
         Env->GetMethodID(activityClass, "isMusicPanelAnimating", "()Z");
     Env->DeleteLocalRef(activityClass);
@@ -1634,10 +1630,6 @@ int main() {
 
         const int focusBeforeInput = uiFocus;
         const int clicksBeforeInput = uiClicks;
-        const int musicAlbumBefore = music.activeAlbum;
-        const int musicTrackBefore = music.selectedTrack;
-        const int musicProgressBefore = music.progress;
-        const bool musicPlayingBefore = music.playing;
         bool musicFocusChanged = false;
         bool musicSectionChanged = false;
         bool musicUiChanged = false;
@@ -1880,26 +1872,6 @@ int main() {
         }
         if (activePanelTab == 0 && !musicKitConfigured)
             musicUiChanged |= musicFocusChanged || musicSectionChanged;
-#if defined(XR_USE_PLATFORM_ANDROID)
-        if (getMusicPosition && music.playing &&
-            MusicNavigation::HasAudio(music.activeAlbum, music.selectedTrack) &&
-            musicProgressBefore == music.progress) {
-            const int current = Env->CallIntMethod(androidApp->activity->clazz, getMusicPosition);
-            if (current >= 0 && current != music.progress) {
-                music.progress = current;
-                if (activePanelTab == 0) musicUiChanged = true;
-            }
-        }
-        if (syncMusicPlayback &&
-            (music.activeAlbum != musicAlbumBefore ||
-             music.selectedTrack != musicTrackBefore ||
-             music.playing != musicPlayingBefore ||
-             music.progress != musicProgressBefore && musicFocusChanged)) {
-            Env->CallVoidMethod(androidApp->activity->clazz, syncMusicPlayback,
-                music.activeAlbum, music.selectedTrack, music.playing ? 1 : 0,
-                music.progress);
-        }
-#endif
         const bool musicMode = mode == SurfaceMode::OriginalDial ||
             mode == SurfaceMode::Wheel || mode == SurfaceMode::Pad;
         if (musicMode)

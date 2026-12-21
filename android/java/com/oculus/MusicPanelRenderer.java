@@ -30,7 +30,6 @@ final class MusicPanelRenderer {
     private int renderedBrowserVersion = -1;
     private int renderedSdkVersion = -1;
     private final Typeface regular, bold;
-    private final Bitmap[] covers = new Bitmap[MusicLibrary.ALBUMS.length];
     private float displayFocus = 0, intro = 0;
     private float kitDisplayFocus = 0, frameDt = 0.016f;
     private float glow = 0;
@@ -48,11 +47,6 @@ final class MusicPanelRenderer {
         catch (RuntimeException missing) { font = Typeface.create("sans-serif", Typeface.NORMAL); }
         regular = font;
         bold = Typeface.create(font, Typeface.BOLD);
-        for (int i=0; i<covers.length; ++i) {
-            try (java.io.InputStream stream = context.getAssets().open("covers/" + i + ".jpg")) {
-                covers[i] = android.graphics.BitmapFactory.decodeStream(stream);
-            } catch (java.io.IOException ignored) { }
-        }
     }
 
     // Called on the OpenXR GL thread after the external texture is created.
@@ -296,10 +290,7 @@ final class MusicPanelRenderer {
         Path clip = new Path();
         clip.addRoundRect(new RectF(x, y, x+size, y+size), 9, 9, Path.Direction.CW);
         canvas.save(); canvas.clipPath(clip);
-        if (covers[id] != null) {
-            paint.setShader(null); paint.setColor(Color.WHITE); paint.setStyle(Paint.Style.FILL);
-            canvas.drawBitmap(covers[id], null, new RectF(x,y,x+size,y+size), paint);
-        } else box(x,y,size,size,9,album.bottomColor);
+        box(x,y,size,size,9,album.bottomColor);
         canvas.restore();
         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(active ? 3 : 1);
         paint.setColor(active ? Color.WHITE : 0xffabb6c0);
